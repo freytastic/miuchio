@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"log"
+	"log/slog"
 	"math/big"
 	"regexp"
 	"strings"
@@ -61,6 +62,13 @@ type OTPStore interface {
 	SpendFailureBudget(ctx context.Context, key string, correct bool, max int, window time.Duration) (bool, error)
 }
 
+// DailyEmailBudget bounds code emails across the whole server, since the
+// per address limits do nothing against many addresses
+type DailyEmailBudget interface {
+	Reserve(ctx context.Context) (bool, error)
+	Available(ctx context.Context) (bool, error)
+}
+
 type AuthUserStore interface {
 	GetByEmailHMAC(ctx context.Context, hmac []byte) (*model.User, error)
 	Create(ctx context.Context, user *model.User) error
@@ -82,6 +90,12 @@ type AuthService struct {
 	otpKey       []byte
 	reviewEmail  string
 	reviewCode   string
+	budget       DailyEmailBudget
+}
+
+// LimitDailyEmails turns on the daily cap, off by default
+func (s *AuthService) LimitDailyEmails(b DailyEmailBudget) {
+	s.budget = b
 }
 
 // Lets app reviewers sign in with a fixed code
@@ -155,6 +169,18 @@ func (s *AuthService) RequestOTP(ctx context.Context, email string) error {
 	}
 	if !allowed {
 		return ErrTooManyRequests
+	}
+	// After the per address check, so one address retrying never spends the day
+	if s.budget != nil {
+		ok, err := s.budget.Reserve(ctx)
+		if err != nil {
+			log.Printf("RequestOTP: email budget failed: %v", err)
+			return err
+		}
+		if !ok {
+			slog.Warn("email budget: daily cap reached", "flow", "sign-in")
+			return ErrTooManyRequests
+		}
 	}
 
 	otp, err := generateOTP(6)

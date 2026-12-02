@@ -173,3 +173,35 @@ func TestWebDeletion_SettleRejectsTicketsTheServerDidNotIssue(t *testing.T) {
 		t.Fatalf("Settle = %v, want ErrDeletionTicketInvalid", err)
 	}
 }
+
+func TestWebDeletion_FullDayRefusesEveryAddressAlike(t *testing.T) {
+	for _, user := range []*model.User{nil, {ID: uuid.New()}} {
+		rig := newWebDeletionRig(user)
+		rig.svc.LimitDailyEmails(&fakeBudget{})
+		if err := rig.svc.RequestCode(context.Background(), "a@example.com"); err != ErrTooManyRequests {
+			t.Fatalf("account=%v: RequestCode = %v, want ErrTooManyRequests", user != nil, err)
+		}
+	}
+}
+
+func TestWebDeletion_OnlyRealAccountsSpendASlot(t *testing.T) {
+	ctx := context.Background()
+	missing := newWebDeletionRig(nil)
+	budget := &fakeBudget{left: 5}
+	missing.svc.LimitDailyEmails(budget)
+	if err := missing.svc.RequestCode(ctx, "nobody@example.com"); err != nil {
+		t.Fatalf("RequestCode: %v", err)
+	}
+	if budget.reserves != 0 {
+		t.Fatal("an address with no account took a daily slot")
+	}
+
+	owner := newWebDeletionRig(&model.User{ID: uuid.New()})
+	owner.svc.LimitDailyEmails(budget)
+	if err := owner.svc.RequestCode(ctx, "a@example.com"); err != nil {
+		t.Fatalf("RequestCode: %v", err)
+	}
+	if budget.reserves != 1 || len(owner.svc.outbox) != 1 {
+		t.Fatalf("reserves=%d queued=%d, want one slot for one mail", budget.reserves, len(owner.svc.outbox))
+	}
+}

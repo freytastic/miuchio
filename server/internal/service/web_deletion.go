@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"log"
+	"log/slog"
 	"time"
 
 	"github.com/freytastic/miuchio/internal/model"
@@ -81,6 +82,12 @@ type WebDeletionService struct {
 	codeKey      []byte
 	ticketKey    []byte
 	outbox       chan deletionMail
+	budget       DailyEmailBudget
+}
+
+// LimitDailyEmails shares the sign-in flow's daily cap, off by default
+func (s *WebDeletionService) LimitDailyEmails(b DailyEmailBudget) {
+	s.budget = b
 }
 
 func NewWebDeletionService(codes DeletionCodeStore, users DeletionUserStore, tickets DeletionTicketStore,
@@ -141,6 +148,18 @@ func (s *WebDeletionService) RequestCode(ctx context.Context, email string) erro
 	if !allowed {
 		return ErrTooManyRequests
 	}
+	// Checked before the lookup so a full day refuses every address alike,
+	// while only a real account spends a slot below
+	if s.budget != nil {
+		ok, err := s.budget.Available(ctx)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			slog.Warn("email budget: daily cap reached", "flow", "web-deletion")
+			return ErrTooManyRequests
+		}
+	}
 	userID, err := s.deletableAccount(ctx, emailHMAC)
 	if err != nil {
 		return err
@@ -154,6 +173,14 @@ func (s *WebDeletionService) RequestCode(ctx context.Context, email string) erro
 	}
 	if userID == uuid.Nil {
 		return nil
+	}
+	// A race lost after Available drops the mail rather than change the answer
+	if s.budget != nil {
+		ok, err := s.budget.Reserve(ctx)
+		if err != nil || !ok {
+			log.Printf("web deletion: no email slot, code dropped (err: %v)", err)
+			return nil
+		}
 	}
 	select {
 	case s.outbox <- deletionMail{email: email, code: code, expires: time.Now().Add(otpTTL)}:

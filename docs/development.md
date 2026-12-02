@@ -81,6 +81,8 @@ The server is configured with environment variables. `.env.example` lists the on
 | `S3_ENDPOINT`, `S3_PUBLIC_ENDPOINT` | Storage address for the server, and the one used in links handed to phones. The second is optional when phones can reach the first |
 | `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET`, `S3_REGION`, `USE_PATH_STYLE` | Storage credentials and options |
 | `USER_STORAGE_QUOTA_MB`, `TOTAL_STORAGE_LIMIT_GB` | Upload limits per account and for the whole server, 1536 MB and 100 GB by default. `0` turns one off |
+| `DAILY_CODE_EMAILS` | Sign in and deletion code emails per UTC day across the server, 90 by default to stay inside Resend's free 100. `0` turns the cap off |
+| `TRUSTED_PROXY_HEADER` | Header your proxy sets to the one client address, such as `X-Real-IP` on Railway, used to limit code emails per network. `none` when clients connect directly. Unset outside dev turns that limit off |
 | `MODERATION_EMAIL` | Receives a short alert, with no report content, when someone files a report. Optional |
 | `REVIEW_EMAIL`, `REVIEW_CODE` | A fixed sign in for app store reviewers. Off unless both are set, see `.env.example` for the required shape |
 
