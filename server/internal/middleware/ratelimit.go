@@ -113,6 +113,8 @@ func (r *RateLimiter) middleware(keyFn func(*http.Request) string, max int, wind
 				return
 			}
 			if !ok {
+				// Tells this limit apart from per address 429s in the access log
+				slog.Warn("ratelimit: refused", "route", routeTemplate(req), "max", max, "window", window.String())
 				w.Header().Set("Retry-After", strconv.Itoa(int(window.Seconds())))
 				apierr.Write(w, req, apierr.RateLimited(
 					fmt.Sprintf("rate limit exceeded (%d in %s)", count, window),

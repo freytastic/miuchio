@@ -47,11 +47,25 @@ type Config struct {
 	// against many accounts each filling their own quota
 	UserStorageQuota  int64
 	TotalStorageLimit int64
+
+	// Sign-in and deletion code emails per UTC day, zero turns the cap off
+	DailyCodeEmails int
+
+	// ClientIPHeader names the proxy header holding the one client address and
+	// empty reads the connection, while ClientIPKnown is false when production
+	// left TRUSTED_PROXY_HEADER unset so the per address limit turns off rather
+	// than count every client as the proxy
+	ClientIPHeader string
+	ClientIPKnown  bool
+
+	// Temporary: serves /debug/ip to see which headers the host sets
+	IPCheck bool
 }
 
 func Load() *Config {
 	devMode := getEnv("APP_ENV", "") == "dev"
 	reviewEmail, reviewCode := loadReviewLogin()
+	clientIPHeader, clientIPKnown := loadClientIPHeader(devMode)
 	return &Config{
 		DatabaseURL:       getEnv("DATABASE_URL", "postgres://postgres:password@localhost:5432/miuchio?sslmode=disable"),
 		RedisURL:          getEnv("REDIS_URL", "localhost:6379"),
@@ -73,6 +87,22 @@ func Load() *Config {
 		UsePathStyle:      getEnv("USE_PATH_STYLE", "true") == "true",
 		UserStorageQuota:  loadSize("USER_STORAGE_QUOTA_MB", 1536, 1<<20),
 		TotalStorageLimit: loadSize("TOTAL_STORAGE_LIMIT_GB", 100, 1<<30),
+		DailyCodeEmails:   int(loadSize("DAILY_CODE_EMAILS", 90, 1)),
+		ClientIPHeader:    clientIPHeader,
+		ClientIPKnown:     clientIPKnown,
+		IPCheck:           getEnv("IP_CHECK", "") == "true",
+	}
+}
+
+// "none" means clients connect directly, as on a server with no proxy in front
+func loadClientIPHeader(devMode bool) (string, bool) {
+	switch header := strings.TrimSpace(getEnv("TRUSTED_PROXY_HEADER", "")); header {
+	case "none":
+		return "", true
+	case "":
+		return "", devMode
+	default:
+		return header, true
 	}
 }
 

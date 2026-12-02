@@ -646,3 +646,53 @@ func TestAuthService_ReviewLogin_OffByDefault(t *testing.T) {
 		t.Fatalf("err = %v, want ErrInvalidOTP", err)
 	}
 }
+
+type fakeBudget struct {
+	left     int
+	reserves int
+}
+
+func (f *fakeBudget) Reserve(context.Context) (bool, error) {
+	f.reserves++
+	if f.left == 0 {
+		return false, nil
+	}
+	f.left--
+	return true, nil
+}
+
+func (f *fakeBudget) Available(context.Context) (bool, error) { return f.left > 0, nil }
+
+func TestAuthService_RequestOTP_FullDaySendsNothing(t *testing.T) {
+	var stored, sent bool
+	otpStore := &MockOTPStore{
+		CheckRateLimitFunc: func(context.Context, string, int, time.Duration) (bool, error) { return true, nil },
+		SetOTPFunc:         func(context.Context, string, string, time.Duration) error { stored = true; return nil },
+	}
+	mail := &MockEmailService{SendOTPFunc: func(string, string) error { sent = true; return nil }}
+	s := NewAuthService(otpStore, &MockUserStore{}, &MockSessionStore{}, mail, testHMACKey)
+	s.LimitDailyEmails(&fakeBudget{})
+
+	if err := s.RequestOTP(context.Background(), "a@example.com"); !errors.Is(err, ErrTooManyRequests) {
+		t.Fatalf("RequestOTP = %v, want ErrTooManyRequests", err)
+	}
+	if stored || sent {
+		t.Fatalf("stored=%v sent=%v after the daily cap refused", stored, sent)
+	}
+}
+
+func TestAuthService_RequestOTP_AddressLimitDoesNotSpendTheDay(t *testing.T) {
+	otpStore := &MockOTPStore{
+		CheckRateLimitFunc: func(context.Context, string, int, time.Duration) (bool, error) { return false, nil },
+	}
+	s := NewAuthService(otpStore, &MockUserStore{}, &MockSessionStore{}, &MockEmailService{}, testHMACKey)
+	budget := &fakeBudget{left: 5}
+	s.LimitDailyEmails(budget)
+
+	if err := s.RequestOTP(context.Background(), "a@example.com"); !errors.Is(err, ErrTooManyRequests) {
+		t.Fatalf("RequestOTP = %v, want ErrTooManyRequests", err)
+	}
+	if budget.reserves != 0 {
+		t.Fatal("a request refused per address still took a daily slot")
+	}
+}

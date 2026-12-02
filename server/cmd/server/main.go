@@ -144,6 +144,11 @@ func main() {
 	reportService := service.NewReportService(repository.NewReportRepository(dbPool), emailService, cfg.ModerationEmail)
 
 	rateLimiter := middleware.NewRateLimiter(rdb)
+	if cfg.DailyCodeEmails > 0 {
+		budget := repository.NewEmailBudget(rdb, cfg.DailyCodeEmails)
+		authService.LimitDailyEmails(budget)
+		webDeletions.LimitDailyEmails(budget)
+	}
 
 	authHandler := handler.NewAuthHandler(authService)
 	userHandler := handler.NewUserHandler(userService)
@@ -164,8 +169,22 @@ func main() {
 	// Router middleware can read the matched route template
 	r.Use(middleware.AccessLog)
 
+	// Both routes send email, so one count per client network covers them
+	codeEmails := func(h http.HandlerFunc) http.Handler { return h }
+	if cfg.ClientIPKnown {
+		keys := middleware.NewIPKeys(cfg.EmailHMACKey, cfg.ClientIPHeader)
+		limit := rateLimiter.StrictMiddleware(keys.For("code-email"), handler.MaxCodeEmailsPerAddress, handler.CodeEmailsWindow)
+		codeEmails = func(h http.HandlerFunc) http.Handler { return limit(h) }
+	} else {
+		log.Printf("per address limit on code emails is OFF: set TRUSTED_PROXY_HEADER")
+	}
+
 	apiV1 := r.PathPrefix("/api/v1").Subrouter()
-	apiV1.HandleFunc("/auth/otp/request", authHandler.RequestOTP).Methods(http.MethodPost)
+	if cfg.IPCheck {
+		apiV1.HandleFunc("/debug/ip", ipCheck).Methods(http.MethodGet)
+		log.Printf("IP_CHECK on: /debug/ip is served, turn it off after the check")
+	}
+	apiV1.Handle("/auth/otp/request", codeEmails(authHandler.RequestOTP)).Methods(http.MethodPost)
 	apiV1.HandleFunc("/auth/otp/verify", authHandler.VerifyOTP).Methods(http.MethodPost)
 	apiV1.HandleFunc("/auth/otp/refresh", authHandler.Refresh).Methods(http.MethodPost)
 	apiV1.HandleFunc("/invite/{code}", inviteHandler.GetPreview).Methods(http.MethodGet)
@@ -177,7 +196,7 @@ func main() {
 		),
 	).Methods(http.MethodPost)
 	// The website's deletion page, for people who no longer have the app
-	apiV1.HandleFunc("/web-deletion/code", webDeletionHandler.RequestCode).Methods(http.MethodPost)
+	apiV1.Handle("/web-deletion/code", codeEmails(webDeletionHandler.RequestCode)).Methods(http.MethodPost)
 	apiV1.HandleFunc("/web-deletion/review", webDeletionHandler.VerifyCode).Methods(http.MethodPost)
 	apiV1.HandleFunc("/web-deletion/confirm", webDeletionHandler.Confirm).Methods(http.MethodPost)
 	apiV1.HandleFunc("/web-deletion/settle", webDeletionHandler.Settle).Methods(http.MethodPost)

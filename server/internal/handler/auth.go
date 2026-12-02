@@ -11,6 +11,14 @@ import (
 	"github.com/freytastic/miuchio/internal/service"
 )
 
+// Code email requests per client network, shared by sign-in and the web
+// deletion page and generous because mobile carriers put many people behind
+// one address
+const (
+	MaxCodeEmailsPerAddress = 20
+	CodeEmailsWindow        = 10 * time.Minute
+)
+
 type AuthHandler struct {
 	AuthService *service.AuthService
 }
