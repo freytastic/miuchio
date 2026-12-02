@@ -170,20 +170,11 @@ func main() {
 	r.Use(middleware.AccessLog)
 
 	// Both routes send email, so one count per client network covers them
-	codeEmails := func(h http.HandlerFunc) http.Handler { return h }
-	if cfg.ClientIPKnown {
-		keys := middleware.NewIPKeys(cfg.EmailHMACKey, cfg.ClientIPHeader)
-		limit := rateLimiter.StrictMiddleware(keys.For("code-email"), handler.MaxCodeEmailsPerAddress, handler.CodeEmailsWindow)
-		codeEmails = func(h http.HandlerFunc) http.Handler { return limit(h) }
-	} else {
-		log.Printf("per address limit on code emails is OFF: set TRUSTED_PROXY_HEADER")
-	}
+	ipKeys := middleware.NewIPKeys(cfg.EmailHMACKey, cfg.ClientIPHeader)
+	limitCodeEmails := rateLimiter.StrictMiddleware(ipKeys.For("code-email"), handler.MaxCodeEmailsPerAddress, handler.CodeEmailsWindow)
+	codeEmails := func(h http.HandlerFunc) http.Handler { return limitCodeEmails(h) }
 
 	apiV1 := r.PathPrefix("/api/v1").Subrouter()
-	if cfg.IPCheck {
-		apiV1.HandleFunc("/debug/ip", ipCheck).Methods(http.MethodGet)
-		log.Printf("IP_CHECK on: /debug/ip is served, turn it off after the check")
-	}
 	apiV1.Handle("/auth/otp/request", codeEmails(authHandler.RequestOTP)).Methods(http.MethodPost)
 	apiV1.HandleFunc("/auth/otp/verify", authHandler.VerifyOTP).Methods(http.MethodPost)
 	apiV1.HandleFunc("/auth/otp/refresh", authHandler.Refresh).Methods(http.MethodPost)
