@@ -13,7 +13,7 @@ val keyProperties = Properties().apply {
     if (file.exists()) file.inputStream().use { load(it) }
 }
 val hasUploadKey = keyProperties.isNotEmpty()
-// Set by flash.sh so sideloaded release builds may use the debug key
+// Set by flash.sh: sideloaded builds become Miuchio Dev and may use the debug key
 val devBuild = System.getenv("MIUCHIO_DEV_BUILD") == "true"
 
 gradle.taskGraph.whenReady {
@@ -48,6 +48,8 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["appLabel"] = "Miuchio"
+        manifestPlaceholders["appIcon"] = "@mipmap/ic_launcher"
     }
 
     signingConfigs {
@@ -62,6 +64,16 @@ android {
     }
 
     buildTypes {
+        // Debug, profile and flash.sh builds install as Miuchio Dev beside the store app
+        // flutter run uninstalls an app whose signature differs, so a debug build
+        // under the store ID would delete the store app's keys
+        configureEach {
+            if (name != "release" || devBuild) {
+                applicationIdSuffix = ".dev"
+                manifestPlaceholders["appLabel"] = "Miuchio Dev"
+                manifestPlaceholders["appIcon"] = "@mipmap/ic_launcher_dev"
+            }
+        }
         release {
             // Debug signing is only reachable through the dev build opt in above
             signingConfig = signingConfigs.findByName("release")
