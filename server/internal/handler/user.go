@@ -27,6 +27,11 @@ func (h *UserHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, r, apierr.NotFound("user not found").WithCause(err))
 		return
 	}
+	hasBackup, err := h.userService.HasBackup(r.Context(), userID)
+	if err != nil {
+		apierr.Write(w, r, apierr.Internal("failed to read backup state").WithCause(err))
+		return
+	}
 	// Email, name and avatar are absent on purpose: the server keeps only an email
 	// HMAC, and names and avatars live encrypted per album. miuchio_id is the
 	// user's own shareable handle
@@ -35,6 +40,7 @@ func (h *UserHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 		"id":                    u.ID,
 		"miuchio_id":            u.MiuchioID,
 		"delete_media_on_leave": u.DeleteMediaOnLeave,
+		"has_backup":            hasBackup,
 		"created_at":            u.CreatedAt,
 		"updated_at":            u.UpdatedAt,
 	})

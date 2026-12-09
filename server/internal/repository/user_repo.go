@@ -106,18 +106,6 @@ func (r *UserRepository) SetDeleteMediaOnLeave(ctx context.Context, id uuid.UUID
 	return nil
 }
 
-// Active is false for an account being deleted or suspended, or one that is gone
-func (r *UserRepository) Active(ctx context.Context, id uuid.UUID) (bool, error) {
-	var active bool
-	err := r.DB.QueryRow(ctx,
-		`SELECT deleting_at IS NULL AND suspended_at IS NULL FROM users WHERE id = $1`, id,
-	).Scan(&active)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	return active, err
-}
-
 func (r *UserRepository) InactiveAmong(ctx context.Context, ids []uuid.UUID) ([]uuid.UUID, error) {
 	rows, err := r.DB.Query(ctx,
 		`SELECT want.id FROM unnest($1::uuid[]) AS want(id)

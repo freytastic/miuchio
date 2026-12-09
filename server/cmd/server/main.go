@@ -109,6 +109,8 @@ func main() {
 		log.Printf("review login enabled")
 	}
 	userService := service.NewUserService(userRepo, repository.NewStorageRepository(dbPool, linker, quota))
+	backupRepo := repository.NewBackupRepository(dbPool)
+	userService.SetBackups(backupRepo)
 	albumService := service.NewAlbumService(albumRepo)
 
 	hub := ws.NewHub()
@@ -158,9 +160,10 @@ func main() {
 	coverHandler := handler.NewCoverHandler(coverService)
 	inviteHandler := handler.NewInviteHandler()
 	accountHandler := handler.NewAccountHandler(accountDeletions)
+	backupHandler := handler.NewBackupHandler(service.NewBackupService(backupRepo, hub))
 	webDeletionHandler := handler.NewWebDeletionHandler(webDeletions)
 	safetyHandler := handler.NewSafetyHandler(reportService, blockService)
-	wsHandler := handler.NewWSHandler(hub, ticketStore, userRepo)
+	wsHandler := handler.NewWSHandler(hub, ticketStore, sessionRepo)
 
 	authMiddleware := middleware.NewAuthMiddleware(sessionRepo)
 	requireMember := middleware.RequireMember(albumRepo, "id")
@@ -204,6 +207,15 @@ func main() {
 	authed.HandleFunc("/users/me/storage", userHandler.GetStorage).Methods(http.MethodGet)
 	authed.HandleFunc("/users/me/deletion", accountHandler.DeletionPreflight).Methods(http.MethodGet)
 	authed.HandleFunc("/users/me/deletion", accountHandler.RequestDeletion).Methods(http.MethodPost)
+	authed.HandleFunc("/users/me/backup", backupHandler.Get).Methods(http.MethodGet)
+	authed.Handle(
+		"/users/me/backup",
+		rateLimiter.Middleware(handler.KeyBackupWrites, handler.MaxBackupWrites, handler.BackupWritesWindow)(
+			http.HandlerFunc(backupHandler.Put),
+		),
+	).Methods(http.MethodPut)
+	authed.HandleFunc("/users/me/backup", backupHandler.Delete).Methods(http.MethodDelete)
+	authed.HandleFunc("/users/me/backup/restored", backupHandler.Restored).Methods(http.MethodPost)
 	authed.HandleFunc("/users/me/keys", prekeyHandler.UpsertIdentity).Methods(http.MethodPut)
 	// Does not consume an OPK
 	authed.HandleFunc("/users/me/keys", prekeyHandler.GetOwnKeys).Methods(http.MethodGet)
