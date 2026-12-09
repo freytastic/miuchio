@@ -59,6 +59,18 @@ func (r *SessionRepository) GetByToken(ctx context.Context, token string) (*mode
 	return &s, nil
 }
 
+// Live applies GetByToken's account conditions to a session known by ID
+func (r *SessionRepository) Live(ctx context.Context, userID, sessionID uuid.UUID) (bool, error) {
+	var live bool
+	err := r.DB.QueryRow(ctx,
+		`SELECT EXISTS (
+		   SELECT 1 FROM sessions s JOIN users u ON u.id = s.user_id
+		   WHERE s.id = $1 AND s.user_id = $2 AND s.expires_at > now()
+		     AND u.deleting_at IS NULL AND u.suspended_at IS NULL)`,
+		sessionID, userID).Scan(&live)
+	return live, err
+}
+
 func (r *SessionRepository) DeleteByToken(ctx context.Context, token string) error {
 	_, err := r.DB.Exec(ctx, `DELETE FROM sessions WHERE token_hash = $1`, HashToken(token))
 	return err

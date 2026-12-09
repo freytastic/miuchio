@@ -94,6 +94,10 @@ func QuotaExceeded(message string) *APIError {
 	return &APIError{Code: "E_QUOTA_EXCEEDED", HTTPStatus: http.StatusConflict, Message: message}
 }
 
+func TooLarge(message string) *APIError {
+	return &APIError{Code: "E_TOO_LARGE", HTTPStatus: http.StatusRequestEntityTooLarge, Message: message}
+}
+
 func StorageFull(message string) *APIError {
 	return &APIError{Code: "E_STORAGE_FULL", HTTPStatus: http.StatusConflict, Message: message}
 }
