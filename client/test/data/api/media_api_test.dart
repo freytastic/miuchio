@@ -48,7 +48,8 @@ class _FakeApiClient extends ApiClient {
   }
 
   @override
-  Future<http.Response> delete(String path) async {
+  Future<http.Response> delete(String path,
+      {Map<String, dynamic>? body}) async {
     deletes.add(path);
     return http.Response('', 204);
   }

@@ -20,6 +20,7 @@ import 'package:miuchio/app/app.dart' show rootNavigatorKey;
 import 'package:miuchio/domain/account/account_deletion.dart' show TerminalWipe;
 import 'package:miuchio/domain/account/account_gate.dart';
 import 'package:miuchio/domain/account/sign_in_gate.dart';
+import 'package:miuchio/domain/backup/backup_writer.dart';
 import 'package:miuchio/e2ee/rotation_recovery.dart';
 import 'package:miuchio/ui/screens/account_conflict_screens.dart';
 import 'package:miuchio/ui/screens/erase_installation_flow.dart';
@@ -90,6 +91,7 @@ class _LandingPageState extends State<LandingPage> {
         final rotationRecovery = context.read<RotationRecoveryScheduler>();
         final gate = context.read<SignInGate>();
         final wipe = context.read<TerminalWipe>();
+        final backup = context.read<BackupWriter>();
         unawaited(context.read<RealtimeService>().connect());
         unawaited(_warmSession(
           userService: userService,
@@ -101,6 +103,7 @@ class _LandingPageState extends State<LandingPage> {
           rotationRecovery: rotationRecovery,
           gate: gate,
           wipe: wipe,
+          backup: backup,
         ));
       }
     }
@@ -139,11 +142,11 @@ class _LandingPageState extends State<LandingPage> {
     required RotationRecoveryScheduler rotationRecovery,
     required SignInGate gate,
     required TerminalWipe wipe,
+    required BackupWriter backup,
   }) async {
     try {
       await SessionRefresher().renewIfDue();
-    } catch (_) {
-    }
+    } catch (_) {}
 
     final userData = await Trace.measure<Map<String, dynamic>?>(
       'coldstart.identity',
@@ -163,6 +166,7 @@ class _LandingPageState extends State<LandingPage> {
       _presentGateRefusal(outcome, wipe);
       return;
     }
+    backup.admit(userId!);
 
     await loadShelf(
       catalog: catalog,

@@ -29,6 +29,7 @@ import 'package:miuchio/data/api/account_api.dart';
 import 'package:miuchio/data/api/album_api.dart';
 import 'package:miuchio/data/api/api_client.dart';
 import 'package:miuchio/data/api/avatar_api.dart';
+import 'package:miuchio/data/api/backup_api.dart';
 import 'package:miuchio/data/api/cover_api.dart';
 import 'package:miuchio/data/api/safety_api.dart';
 import 'package:miuchio/data/api/epoch_api.dart' as data_epoch;
@@ -40,6 +41,7 @@ import 'package:miuchio/data/native/image_transcoder.dart';
 import 'package:miuchio/data/storage/account_owner.dart';
 import 'package:miuchio/data/storage/activity_store.dart';
 import 'package:miuchio/data/storage/avatar_cache.dart';
+import 'package:miuchio/data/storage/backup_state.dart';
 import 'package:miuchio/data/storage/cache_root_key.dart';
 import 'package:miuchio/data/storage/cover_cache.dart';
 import 'package:miuchio/data/storage/deletion_marker.dart';
@@ -71,9 +73,12 @@ import 'package:miuchio/domain/activity/trust_alarm.dart';
 import 'package:miuchio/domain/albums/album_cleanup.dart';
 import 'package:miuchio/domain/albums/cover_setter.dart';
 import 'package:miuchio/domain/avatar/avatar_publisher.dart';
+import 'package:miuchio/domain/backup/backup_writer.dart';
 import 'package:miuchio/domain/safety/reporter.dart';
 import 'package:miuchio/domain/upload/upload_coordinator.dart';
 import 'package:miuchio/e2ee/album_keys.dart';
+import 'package:miuchio/e2ee/backup_mutations.dart';
+import 'package:miuchio/e2ee/backup_snapshot.dart';
 import 'package:miuchio/e2ee/display_name.dart';
 import 'package:miuchio/e2ee/epoch_api.dart';
 import 'package:miuchio/e2ee/epoch_processor.dart';
@@ -150,15 +155,19 @@ void main() async {
   final labelMap = IdentityLabelMap();
   await labelMap.load();
   final prekeyApi = HttpPrekeyApi(ApiClientPrekeyJsonClient(apiClient));
+  // Every store whose state lands in the key backup changes through this
+  final backupMutations = BackupMutations();
   final identityService = IdentityService(
     store: secureKeyStore,
     labels: labelMap,
     api: prekeyApi,
+    backup: backupMutations,
   );
 
   // Persist vault ownership with its keys
   final accountOwner = AccountOwnerStore(secureKeyStore);
-  final albumKeyStore = AlbumKeyStore(secureKeyStore);
+  final albumKeyStore =
+      AlbumKeyStore(secureKeyStore, mutations: backupMutations);
   // The wrapper key must exist before any key backed store is used
   await secureKeyStore.initialize();
   unawaited(_prewarmAlbumKeyStore(albumKeyStore));
@@ -214,8 +223,8 @@ void main() async {
   appState.attachMemberNameResolver(memberNameResolver(
       cache: nameCache, albumKeys: albumKeyStore, isListed: isListed));
   // Identity pins and signer bindings remain sealed across logout
-  final identityPinStore =
-      await IdentityPinStore.open(cacheRootKey: cacheRootKey);
+  final identityPinStore = await IdentityPinStore.open(
+      cacheRootKey: cacheRootKey, onChanged: backupMutations.touch);
   // Remove creator markers left by a crash after epoch 0 installed
   for (final albumIdStr in identityPinStore.creatingAlbums) {
     final b = uuidToBytes(albumIdStr);
@@ -468,9 +477,9 @@ void main() async {
   late final AlbumWipe wipeLocalAlbum;
 
   final memberRemoval = MemberRemovalCoordinator(
-    revoke: (albumId, token, {deleteMedia = false}) => albumService.removeMember(
-        uuidFromBytes(albumId), base64.encode(token),
-        deleteMedia: deleteMedia),
+    revoke: (albumId, token, {deleteMedia = false}) =>
+        albumService.removeMember(uuidFromBytes(albumId), base64.encode(token),
+            deleteMedia: deleteMedia),
     activeTokens: rotationRoster.activeTokens,
     // The server's number, after catching up to it: a phone back from a long
     // absence would otherwise propose an epoch the album already passed
@@ -615,6 +624,19 @@ void main() async {
     identityPins: identityPinStore,
     rotationRecovery: rotationRecovery,
   );
+  final backupWriter = BackupWriter(
+    mutations: backupMutations,
+    read: (userId) => readBackupBundle(
+      userId: userId,
+      store: secureKeyStore,
+      labels: labelMap,
+      albumKeys: albumKeyStore,
+      pins: identityPinStore,
+    ),
+    remote: HttpBackupApi(apiClient),
+    local: BackupState(secureKeyStore),
+  );
+  unawaited(backupWriter.start());
   // Restore the outbox only after its owning account is known
   appState.attachUserKnown((userId) {
     unawaited(StorageService().saveUserId(userId));
@@ -629,6 +651,7 @@ void main() async {
   final terminalWipe = TerminalWipe(
     steps: [
       (name: 'network', run: () async => ApiClient.terminate()),
+      (name: 'backup', run: backupWriter.stop),
       (name: 'realtime', run: realtimeService.terminate),
       (name: 'uploads', run: uploadQueue.shutdown),
       (name: 'avatar sync', run: avatarPublisher.stop),
@@ -747,9 +770,7 @@ void main() async {
         Provider<SafetyApi>.value(value: safetyApi),
         Provider<Reporter>.value(
             value: Reporter(
-                api: safetyApi,
-                aks: albumKeyStore,
-                cache: mediaCacheManager)),
+                api: safetyApi, aks: albumKeyStore, cache: mediaCacheManager)),
         Provider<SodiumSumo>.value(value: sodium),
         Provider<MediaApi>.value(value: mediaApi),
         ChangeNotifierProvider<UploadQueueModel>.value(value: uploadQueue),
@@ -761,6 +782,7 @@ void main() async {
         ChangeNotifierProvider<ShelfViewPreference>.value(value: shelfView),
         Provider<TerminalWipe>.value(value: terminalWipe),
         Provider<AccountOwnerStore>.value(value: accountOwner),
+        Provider<BackupWriter>.value(value: backupWriter),
       ],
       child: MiuchioApp(
         mediaCacheManager: mediaCacheManager,
