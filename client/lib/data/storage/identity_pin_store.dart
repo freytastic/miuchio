@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'package:miuchio/crypto/primitives.dart';
 import 'package:miuchio/crypto/wire_format.dart';
+import 'package:miuchio/e2ee/backup_bundle.dart';
 
 class AuthorityNotSaved implements Exception {
   const AuthorityNotSaved();
@@ -34,19 +35,23 @@ class IdentityPinStore {
   int _gen = 0;
   Future<void> _inFlight = Future.value();
 
+  // Every change here lands in the key backup
+  final void Function() _onChanged;
+
   static final Uint8List _aad =
       Uint8List.fromList('miuchio.identity-pins-v1'.codeUnits);
 
-  IdentityPinStore._(this._file, this._cacheKey);
+  IdentityPinStore._(this._file, this._cacheKey, this._onChanged);
 
   static Future<IdentityPinStore> open({
     File? file,
     required Uint8List cacheRootKey,
+    void Function()? onChanged,
   }) async {
     final f = file ??
         File(p.join(
             (await getApplicationSupportDirectory()).path, 'miuchio_pins.kec'));
-    final s = IdentityPinStore._(f, cacheRootKey);
+    final s = IdentityPinStore._(f, cacheRootKey, onChanged ?? () {});
     await s._load();
     return s;
   }
@@ -66,6 +71,7 @@ class IdentityPinStore {
     final v = base64.encode(ikPub);
     if (_signers[k] == v) return;
     _signers[k] = v;
+    _onChanged();
     _scheduleFlush();
   }
 
@@ -102,7 +108,10 @@ class IdentityPinStore {
     _authority[albumId] = json;
     try {
       await flush();
-      if (!_writeFailed) return;
+      if (!_writeFailed) {
+        _onChanged();
+        return;
+      }
       // A wipe of the album meanwhile already dropped both values
       if (!_savingAuthority.containsKey(albumId)) {
         throw const AuthorityNotSaved();
@@ -126,11 +135,13 @@ class IdentityPinStore {
   // Bypass the debounce so successful writes survive a crash during bootstrap
   Future<void> markCreating(String albumId) async {
     if (!_creating.add(albumId)) return;
+    _onChanged();
     await flush();
   }
 
   Future<void> clearCreating(String albumId) async {
     if (!_creating.remove(albumId)) return;
+    _onChanged();
     await flush();
   }
 
@@ -139,6 +150,7 @@ class IdentityPinStore {
     final v = base64.encode(ikPub);
     if (_pins[k] == v) return;
     _pins[k] = v;
+    _onChanged();
     _scheduleFlush();
   }
 
@@ -152,6 +164,7 @@ class IdentityPinStore {
     final k = _vKey(myIkPub, peerIkPub);
     if (_verified.containsKey(k)) return;
     _verified[k] = (at ?? DateTime.now()).millisecondsSinceEpoch ~/ 1000;
+    _onChanged();
     _scheduleFlush();
   }
 
@@ -181,12 +194,38 @@ class IdentityPinStore {
         !_writeFailed) {
       return;
     }
+    _onChanged();
     _gen++;
     _flushTimer?.cancel();
     try {
       await _inFlight;
     } catch (_) {}
     await flush();
+  }
+
+  // Replaces everything with a restored backup, durable before returning
+  Future<void> restoreTrust(BackupTrust t) async {
+    _gen++;
+    _flushTimer?.cancel();
+    _pins
+      ..clear()
+      ..addAll(t.pins);
+    _verified
+      ..clear()
+      ..addAll(t.verified);
+    _signers
+      ..clear()
+      ..addAll(t.signers);
+    _creating
+      ..clear()
+      ..addAll(t.creating);
+    _authority
+      ..clear()
+      ..addAll(t.authority);
+    _savingAuthority.clear();
+    _onChanged();
+    await flush();
+    if (_writeFailed) throw const FileSystemException('trust not saved');
   }
 
   // Full account reset only : NOT called on a normal logout (see class note)
@@ -199,6 +238,7 @@ class IdentityPinStore {
     _creating.clear();
     _authority.clear();
     _savingAuthority.clear();
+    _onChanged();
     try {
       await _inFlight;
     } catch (_) {}
@@ -239,6 +279,19 @@ class IdentityPinStore {
       _authority.clear();
     }
   }
+
+  // Authority records as readers see them, so an unsaved one never lands in a
+  // backup
+  BackupTrust exportTrust() => BackupTrust(
+        pins: Map.of(_pins),
+        verified: Map.of(_verified),
+        signers: Map.of(_signers),
+        creating: _creating.toList(),
+        authority: {
+          for (final album in {..._authority.keys, ..._savingAuthority.keys})
+            if (authority(album) case final json?) album: json,
+        },
+      );
 
   bool _writeFailed = false;
   // Display tolerates a failed flush; verification must not claim persistence

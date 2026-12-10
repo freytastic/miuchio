@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:miuchio/ui/settings/backup_copy.dart';
 import 'package:miuchio/ui/theme/warm_tokens.dart';
 
 // Account gate refusals have different destructive remedies
@@ -75,21 +76,33 @@ class AccountBelongsToAnotherScreen extends StatelessWidget {
 class AccountKeysLostScreen extends StatelessWidget {
   final ScreenAction onDeleteAndStartOver;
   final ScreenAction onDismiss;
+  // Set only when the account has a backup
+  final ScreenAction? onRestore;
 
   const AccountKeysLostScreen({
     super.key,
     required this.onDeleteAndStartOver,
     required this.onDismiss,
+    this.onRestore,
   });
 
   @override
   Widget build(BuildContext context) {
     return _Dead(
       title: 'Your photos are locked to your old phone',
-      body: 'This account’s photos only open on the phone it was set up on.'
-          '\n\nUse Miuchio on that phone, or delete this account and start '
-          'over. Starting over loses the old photos.',
+      body: onRestore != null
+          ? BackupCopy.lostWithBackup
+          : 'This account’s photos only open on the phone it was set up on.'
+              '\n\nUse Miuchio on that phone, or delete this account and '
+              'start over. Starting over loses the old photos.',
       actions: [
+        if (onRestore case final restore?) ...[
+          FilledButton(
+            onPressed: () => restore(context),
+            child: const Text(BackupCopy.restoreButton),
+          ),
+          const SizedBox(height: 8),
+        ],
         FilledButton(
           onPressed: () => onDismiss(context),
           child: const Text('I still have that phone'),

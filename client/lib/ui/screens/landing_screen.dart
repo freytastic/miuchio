@@ -20,6 +20,8 @@ import 'package:miuchio/app/app.dart' show rootNavigatorKey;
 import 'package:miuchio/domain/account/account_deletion.dart' show TerminalWipe;
 import 'package:miuchio/domain/account/account_gate.dart';
 import 'package:miuchio/domain/account/sign_in_gate.dart';
+import 'package:miuchio/domain/backup/backup_writer.dart';
+import 'package:miuchio/ui/screens/restore_screen.dart';
 import 'package:miuchio/e2ee/rotation_recovery.dart';
 import 'package:miuchio/ui/screens/account_conflict_screens.dart';
 import 'package:miuchio/ui/screens/erase_installation_flow.dart';
@@ -90,7 +92,8 @@ class _LandingPageState extends State<LandingPage> {
         final rotationRecovery = context.read<RotationRecoveryScheduler>();
         final gate = context.read<SignInGate>();
         final wipe = context.read<TerminalWipe>();
-        unawaited(context.read<RealtimeService>().connect());
+        final backup = context.read<BackupWriter>();
+        final realtime = context.read<RealtimeService>();
         unawaited(_warmSession(
           userService: userService,
           albumService: albumService,
@@ -101,6 +104,8 @@ class _LandingPageState extends State<LandingPage> {
           rotationRecovery: rotationRecovery,
           gate: gate,
           wipe: wipe,
+          backup: backup,
+          realtime: realtime,
         ));
       }
     }
@@ -139,11 +144,12 @@ class _LandingPageState extends State<LandingPage> {
     required RotationRecoveryScheduler rotationRecovery,
     required SignInGate gate,
     required TerminalWipe wipe,
+    required BackupWriter backup,
+    required RealtimeService realtime,
   }) async {
     try {
       await SessionRefresher().renewIfDue();
-    } catch (_) {
-    }
+    } catch (_) {}
 
     final userData = await Trace.measure<Map<String, dynamic>?>(
       'coldstart.identity',
@@ -160,11 +166,15 @@ class _LandingPageState extends State<LandingPage> {
       discardSession: StorageService().deleteAuth,
     );
     if (!AccountGate.admitsShelf(outcome)) {
-      _presentGateRefusal(outcome, wipe);
+      _presentGateRefusal(outcome, wipe,
+          restoreFor: userData?['has_backup'] == true ? userId : null);
       return;
     }
+    backup.admit(userId!);
+    // Not before the gate, so nothing live touches keys a restore may replace
+    unawaited(realtime.connect());
 
-    await loadShelf(
+    final listed = await loadShelf(
       catalog: catalog,
       fetch: albumService.getMyAlbums,
       restore: appState.setAlbums,
@@ -177,12 +187,13 @@ class _LandingPageState extends State<LandingPage> {
       final b = uuidToBytes(a.id);
       if (b != null) albumIds.add(b);
     }
-    await _runCryptoHygiene(
-        identity, epochProcessor, rotationRecovery, appState, albumIds);
+    await _runCryptoHygiene(identity, epochProcessor, rotationRecovery,
+        appState, albumIds, listed);
   }
 
   // Use the root navigator after Landing has been replaced
-  void _presentGateRefusal(AccountGateOutcome outcome, TerminalWipe wipe) {
+  void _presentGateRefusal(AccountGateOutcome outcome, TerminalWipe wipe,
+      {String? restoreFor}) {
     final Widget screen = switch (outcome) {
       AccountGateOutcome.lostDevice => AccountKeysLostScreen(
           // iOS ignores programmatic exits, so go back to sign in there
@@ -194,6 +205,10 @@ class _LandingPageState extends State<LandingPage> {
                 )
               : SystemNavigator.pop(),
           onDeleteAndStartOver: startDeletionFlow,
+          onRestore: restoreFor == null
+              ? null
+              : (ctx) => Navigator.of(ctx).push(MaterialPageRoute<void>(
+                  builder: (_) => RestoreScreen(userId: restoreFor))),
         ),
       AccountGateOutcome.connectionRequired => const ConnectionRequiredScreen(),
       _ => AccountBelongsToAnotherScreen(
@@ -216,7 +231,8 @@ class _LandingPageState extends State<LandingPage> {
       EpochProcessor epochProcessor,
       RotationRecoveryScheduler rotationRecovery,
       AppState appState,
-      List<Uint8List> albumIds) async {
+      List<Uint8List> albumIds,
+      bool listed) async {
     try {
       await identity.bootstrap();
     } catch (_) {/* logged via identity.cryptoReady error */}
@@ -232,11 +248,18 @@ class _LandingPageState extends State<LandingPage> {
       );
     } catch (_) {/* best effort */}
     // Key sync outlives this screen and must clear its app level state after unmount
-    await syncAlbumKeys(
+    final caughtUp = await syncAlbumKeys(
       appState: appState,
       albumIds: albumIds,
-      catchUp: epochProcessor.catchUpAll,
+      catchUp: (ids) => epochProcessor.catchUp(ids.single),
     );
+    // A restored phone settled nothing above. A cached or failed listing may
+    // miss albums whose wraps still need a held prekey
+    if (listed && caughtUp && await identity.albumKeysCaughtUp()) {
+      try {
+        await identity.settleSpkState();
+      } catch (_) {/* diagnostics are logged inside */}
+    }
     // Rotating needs a settled identity and caught up album keys
     await rotationRecovery.checkAll(albumIds);
   }
@@ -280,17 +303,19 @@ String uuidStringFromBytes(Uint8List b) {
       '-${s.substring(16, 20)}-${s.substring(20)}';
 }
 
-Future<void> syncAlbumKeys({
+// True when every album caught up
+Future<bool> syncAlbumKeys({
   required AppState appState,
   required List<Uint8List> albumIds,
   required Future<void> Function(List<Uint8List>) catchUp,
 }) async {
-  if (albumIds.isEmpty) return;
+  if (albumIds.isEmpty) return true;
   final ids = albumIds.map(uuidStringFromBytes).toList();
   final span = Trace.start('sync.albumKeys', fields: {'albums': ids.length});
   appState.markSyncing(ids);
 
   var cursor = 0;
+  var all = true;
   Future<void> worker() async {
     while (true) {
       final i = cursor++;
@@ -298,6 +323,7 @@ Future<void> syncAlbumKeys({
       try {
         await catchUp([albumIds[i]]);
       } catch (_) {
+        all = false;
       } finally {
         appState.clearSyncing(ids[i]);
       }
@@ -315,6 +341,7 @@ Future<void> syncAlbumKeys({
     appState.refreshAlbumNames();
     span.end();
   } catch (e) {
+    all = false;
     span.fail(Trace.reasonOf(e));
   } finally {
     // Release sync state after unexpected worker failures
@@ -322,4 +349,5 @@ Future<void> syncAlbumKeys({
       appState.clearSyncing(id);
     }
   }
+  return all;
 }

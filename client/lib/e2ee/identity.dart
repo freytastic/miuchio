@@ -9,6 +9,7 @@ import 'package:miuchio/secure_store/key_handle.dart';
 import 'package:miuchio/secure_store/key_handle_adapter.dart';
 import 'package:miuchio/secure_store/secure_key_store.dart';
 
+import 'backup_mutations.dart';
 import 'identity_label_map.dart';
 import 'prekey_api.dart';
 
@@ -19,10 +20,20 @@ import 'prekey_api.dart';
 // the server may already hold. SPK rotation goes current to pending to current,
 // and pending is only promoted once the server confirms it
 
+// Every key and label change runs inside the backup boundary, and every
+// prekey publication waits for an upload holding the key first
+
 typedef Now = DateTime Function();
 
 // Selects the current, unsettled, previous, or most recently archived SPK
 enum SpkSlot { current, pending, previous, archived }
+
+String spkLabel(SpkSlot slot) => switch (slot) {
+      SpkSlot.current => kLabelSpkCurrent,
+      SpkSlot.pending => kLabelSpkPending,
+      SpkSlot.previous => kLabelSpkPrevious,
+      SpkSlot.archived => kLabelSpkArchived,
+    };
 
 // Bootstrap stays small for signup latency; background work fills the target
 const int kBootstrapOpkPool = 5;
@@ -77,6 +88,7 @@ class IdentityService {
   final IdentityLabelMap _labels;
   final PrekeyApi _api;
   final Now _now;
+  final BackupMutations _backup;
 
   // WS opk_low and cold start replenish collapse into one in flight call
   Completer<void>? _inflightReplenish;
@@ -90,10 +102,12 @@ class IdentityService {
     required IdentityLabelMap labels,
     required PrekeyApi api,
     Now? now,
+    BackupMutations? backup,
   })  : _store = store,
         _labels = labels,
         _api = api,
-        _now = now ?? DateTime.now;
+        _now = now ?? DateTime.now,
+        _backup = backup ?? BackupMutations();
 
   // True only once keys exist locally and both the identity and the first
   // OPK batch were accepted by the server
@@ -164,8 +178,10 @@ class IdentityService {
 
     // Orphaned store handles are unaddressable without labels and tiny, wipeAll
     // removes them
-    await _labels.clearAll();
-    return _generateAndPersistKeys();
+    return _backup.run(() async {
+      await _labels.clearAll();
+      return _generateAndPersistKeys();
+    });
   }
 
   Future<_BootstrapKeys> _generateAndPersistKeys() async {
@@ -286,6 +302,7 @@ class IdentityService {
       _spkSigMsg(keys.spkPub, spkTs),
       keys.ikHandle,
     );
+    await _backup.beforePublish();
     try {
       await _api.upsertIdentity(
         ikPub: keys.ikPub,
@@ -300,8 +317,10 @@ class IdentityService {
       }
       rethrow;
     }
-    await _labels.setSpkTs(spkTs);
-    await _labels.markIdentityPublished();
+    await _backup.run(() async {
+      await _labels.setSpkTs(spkTs);
+      await _labels.markIdentityPublished();
+    });
   }
 
   Future<void> _publishInitialOpks(_BootstrapKeys keys) async {
@@ -309,11 +328,12 @@ class IdentityService {
       await _replenishMsg(keys.initialOpks),
       keys.ikHandle,
     );
+    await _backup.beforePublish();
     await _api.replenishOpks(
       opks: keys.initialOpks,
       replenishSig: replenishSig,
     );
-    await _labels.markInitialOpksPublished();
+    await _backup.run(_labels.markInitialOpksPublished);
   }
 
   // Serialize reconciliation and rotation across every entry point. Callers
@@ -339,6 +359,11 @@ class IdentityService {
   Future<void> settleSpkState() => _withSpkLock(_settleSpkState);
 
   Future<void> _settleSpkState() async {
+    if (await _labels.isCatchUpFirst()) {
+      developer.log('spk: held until restored album keys catch up',
+          name: 'miuchio.identity');
+      return;
+    }
     try {
       await _reconcilePendingSpk();
     } on IdentityDivergenceException {
@@ -371,6 +396,21 @@ class IdentityService {
     }
   }
 
+  // Ends a restore's hold on SPK changes. True when one was held, so the
+  // caller settles now
+  Future<bool> albumKeysCaughtUp() async {
+    if (!await _labels.isCatchUpFirst()) return false;
+    await _labels.clearCatchUpFirst();
+    return true;
+  }
+
+  // After a restore replaced every key under this instance
+  void reload() {
+    _ikPubCache = null;
+    _lkPubCache = null;
+    if (_bootstrapDone.isCompleted) _bootstrapDone = Completer<void>();
+  }
+
   // Rotate after 30 days; all public callers share the SPK transition lock
   Future<void> ensureSpkRotated() => _withSpkLock(_ensureSpkRotated);
 
@@ -400,9 +440,12 @@ class IdentityService {
     final newKp = await KeyHandleAdapter.toX25519(newPriv);
     final newPub = newKp.publicKey;
     // Persist pending before publication; promote only after confirmation
-    final newHandle = await _store.put(kLabelSpkPending, newPriv);
-    newPriv.fillRange(0, newPriv.length, 0);
-    await _labels.set(kLabelSpkPending, newHandle.id);
+    final newHandle = await _backup.run(() async {
+      final h = await _store.put(kLabelSpkPending, newPriv);
+      newPriv.fillRange(0, newPriv.length, 0);
+      await _labels.set(kLabelSpkPending, h.id);
+      return h;
+    });
 
     final spkSig = await _signWithIk(_spkSigMsg(newPub, newTs), ikHandle);
     final rotationSig = await _signWithIk(
@@ -410,6 +453,7 @@ class IdentityService {
       ikHandle,
     );
 
+    await _backup.beforePublish();
     await _api.rotateSpk(
       spkPub: newPub,
       spkSig: spkSig,
@@ -421,19 +465,20 @@ class IdentityService {
   }
 
   // Promotion is idempotent when an interrupted attempt already moved current
-  Future<void> _promotePendingSpk(String pendingId, int ts) async {
-    final curId = _labels.handleId(kLabelSpkCurrent);
-    if (curId != pendingId) {
-      if (curId != null) {
-        await _labels.set(kLabelSpkPrevious, curId);
-      }
-      await _labels.set(kLabelSpkCurrent, pendingId);
-    }
-    await _labels.setSpkTs(ts);
-    await _labels.remove(kLabelSpkPending);
-    // Clear conflict state only after confirmed promotion
-    await _labels.clearSpkConflict();
-  }
+  Future<void> _promotePendingSpk(String pendingId, int ts) =>
+      _backup.run(() async {
+        final curId = _labels.handleId(kLabelSpkCurrent);
+        if (curId != pendingId) {
+          if (curId != null) {
+            await _labels.set(kLabelSpkPrevious, curId);
+          }
+          await _labels.set(kLabelSpkCurrent, pendingId);
+        }
+        await _labels.setSpkTs(ts);
+        await _labels.remove(kLabelSpkPending);
+        // Clear conflict state only after confirmed promotion
+        await _labels.clearSpkConflict();
+      });
 
   // Resolve a pending rotation from server state: promote on a pending match,
   // discard on a current match, or archive on an unknown SPK. No network call
@@ -451,7 +496,7 @@ class IdentityService {
     final myLk = await useLk<Uint8List>(
         (priv) async => (await KeyHandleAdapter.toX25519(priv)).publicKey);
     if (!_bytesEqual(own.ikPub, myIk) || !_bytesEqual(own.lkPub, myLk)) {
-      await _labels.setSpkConflictTs(own.spkTs ?? _nowSec());
+      await _backup.run(() => _labels.setSpkConflictTs(own.spkTs ?? _nowSec()));
       throw const IdentityDivergenceException();
     }
 
@@ -473,32 +518,37 @@ class IdentityService {
       );
       if (_bytesEqual(own.spkPub, curPub)) {
         // Remove the durable reference before deleting the key
-        await _labels.remove(kLabelSpkPending);
-        try {
-          await _store
-              .delete(KeyHandle(id: pendingId, label: kLabelSpkPending));
-        } catch (_) {}
+        await _backup.run(() async {
+          await _labels.remove(kLabelSpkPending);
+          try {
+            await _store
+                .delete(KeyHandle(id: pendingId, label: kLabelSpkPending));
+          } catch (_) {}
+        });
         return;
       }
     }
 
     // Keep the latest unacknowledged key for delayed wraps. The unknown server
     // key remains unrecoverable; the replacement restores future delivery
-    final oldArchiveId = _labels.handleId(kLabelSpkArchived);
-    // Persist the recovery timestamp and label transition before deleting the
-    // previous archive. The equality guard prevents deleting an aliased key
-    await _labels.setSpkConflictTs(own.spkTs ?? _nowSec());
-    await _labels.mutate((m) {
-      m[kLabelSpkArchived] = pendingId;
-      m.remove(kLabelSpkPending);
+    await _backup.run(() async {
+      final oldArchiveId = _labels.handleId(kLabelSpkArchived);
+      // Persist the recovery timestamp and label transition before deleting
+      // the previous archive. The equality guard prevents deleting an aliased
+      // key
+      await _labels.setSpkConflictTs(own.spkTs ?? _nowSec());
+      await _labels.mutate((m) {
+        m[kLabelSpkArchived] = pendingId;
+        m.remove(kLabelSpkPending);
+      });
+      if (oldArchiveId != null && oldArchiveId != pendingId) {
+        // Cleanup after the durable transition
+        try {
+          await _store
+              .delete(KeyHandle(id: oldArchiveId, label: kLabelSpkArchived));
+        } catch (_) {}
+      }
     });
-    if (oldArchiveId != null && oldArchiveId != pendingId) {
-      // Cleanup after the durable transition
-      try {
-        await _store
-            .delete(KeyHandle(id: oldArchiveId, label: kLabelSpkArchived));
-      } catch (_) {}
-    }
     throw const SpkReconciliationConflict();
   }
 
@@ -541,28 +591,33 @@ class IdentityService {
     if (ikHandleId == null) return;
     final ikHandle = KeyHandle(id: ikHandleId, label: kLabelIK);
 
-    final existing = _labels.labelsWithPrefix(kLabelOpkPrefix);
-    var maxIdx = -1;
-    for (final l in existing) {
-      final n = int.tryParse(l.substring(kLabelOpkPrefix.length));
-      if (n != null && n > maxIdx) maxIdx = n;
-    }
+    final opks = await _backup.run(() async {
+      final existing = _labels.labelsWithPrefix(kLabelOpkPrefix);
+      var maxIdx = -1;
+      for (final l in existing) {
+        final n = int.tryParse(l.substring(kLabelOpkPrefix.length));
+        if (n != null && n > maxIdx) maxIdx = n;
+      }
 
-    final needed = target - count;
-    final opks = <PrekeyOpk>[];
-    for (var k = 0; k < needed; k++) {
-      final idx = maxIdx + 1 + k;
-      final priv = Csprng.bytes(32);
-      final kp = await KeyHandleAdapter.toX25519(priv);
-      final h = await _store.put('$kLabelOpkPrefix$idx', priv);
-      priv.fillRange(0, priv.length, 0);
-      // Label before publication so accepted keys remain addressable. A retry
-      // then advances to fresh indices instead of reminting possible conflicts
-      await _labels.set('$kLabelOpkPrefix$idx', h.id);
-      opks.add(PrekeyOpk(idx: idx, keyPub: kp.publicKey));
-    }
+      final needed = target - count;
+      final out = <PrekeyOpk>[];
+      for (var k = 0; k < needed; k++) {
+        final idx = maxIdx + 1 + k;
+        final priv = Csprng.bytes(32);
+        final kp = await KeyHandleAdapter.toX25519(priv);
+        final h = await _store.put('$kLabelOpkPrefix$idx', priv);
+        priv.fillRange(0, priv.length, 0);
+        // Label before publication so accepted keys remain addressable. A
+        // retry then advances to fresh indices instead of reminting possible
+        // conflicts
+        await _labels.set('$kLabelOpkPrefix$idx', h.id);
+        out.add(PrekeyOpk(idx: idx, keyPub: kp.publicKey));
+      }
+      return out;
+    });
 
     final replenishSig = await _signWithIk(await _replenishMsg(opks), ikHandle);
+    await _backup.beforePublish();
     await _api.replenishOpks(opks: opks, replenishSig: replenishSig);
   }
 
@@ -626,12 +681,7 @@ class IdentityService {
 
   Future<T> useSpk<T>(Future<T> Function(Uint8List priv) fn,
       {SpkSlot slot = SpkSlot.current}) {
-    final label = switch (slot) {
-      SpkSlot.current => kLabelSpkCurrent,
-      SpkSlot.pending => kLabelSpkPending,
-      SpkSlot.previous => kLabelSpkPrevious,
-      SpkSlot.archived => kLabelSpkArchived,
-    };
+    final label = spkLabel(slot);
     final id = _labels.handleId(label);
     if (id == null) {
       throw StateError(switch (slot) {

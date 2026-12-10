@@ -151,12 +151,16 @@ class ApiClient {
     });
   }
 
-  Future<http.Response> delete(String path) async {
+  Future<http.Response> delete(String path,
+      {Map<String, dynamic>? body}) async {
     final tid = Trace.currentId ?? Trace.newTraceId();
     return _sendWithRetry('DELETE', path, tid, () async {
       final url = Uri.parse('${AppConstants.baseURL}$path');
-      return await http.delete(url,
-          headers: _withTraceHeader(await _headers(), tid));
+      return await http.delete(
+        url,
+        headers: _withTraceHeader(await _headers(), tid),
+        body: body != null ? jsonEncode(body) : null,
+      );
     });
   }
 
