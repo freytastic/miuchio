@@ -359,6 +359,11 @@ class IdentityService {
   Future<void> settleSpkState() => _withSpkLock(_settleSpkState);
 
   Future<void> _settleSpkState() async {
+    if (await _labels.isCatchUpFirst()) {
+      developer.log('spk: held until restored album keys catch up',
+          name: 'miuchio.identity');
+      return;
+    }
     try {
       await _reconcilePendingSpk();
     } on IdentityDivergenceException {
@@ -389,6 +394,21 @@ class IdentityService {
         } catch (_) {}
       } catch (_) {}
     }
+  }
+
+  // Ends a restore's hold on SPK changes. True when one was held, so the
+  // caller settles now
+  Future<bool> albumKeysCaughtUp() async {
+    if (!await _labels.isCatchUpFirst()) return false;
+    await _labels.clearCatchUpFirst();
+    return true;
+  }
+
+  // After a restore replaced every key under this instance
+  void reload() {
+    _ikPubCache = null;
+    _lkPubCache = null;
+    if (_bootstrapDone.isCompleted) _bootstrapDone = Completer<void>();
   }
 
   // Rotate after 30 days; all public callers share the SPK transition lock

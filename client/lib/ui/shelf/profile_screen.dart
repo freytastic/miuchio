@@ -15,6 +15,7 @@ import 'package:miuchio/data/storage/own_avatar_store.dart';
 import 'package:miuchio/data/storage/picked_file.dart';
 import 'package:miuchio/domain/account/account_deletion.dart';
 import 'package:miuchio/domain/avatar/avatar_publisher.dart';
+import 'package:miuchio/domain/backup/backup_writer.dart';
 import 'package:miuchio/e2ee/avatar_image.dart';
 import 'package:miuchio/e2ee/display_name.dart';
 import 'package:miuchio/e2ee/handle.dart';
@@ -24,6 +25,8 @@ import 'package:miuchio/ui/shelf/avatar_crop_screen.dart';
 import 'package:miuchio/ui/shelf/safety_summary.dart';
 import 'package:miuchio/ui/providers/app_state.dart';
 import 'package:miuchio/ui/album/safety_copy.dart';
+import 'package:miuchio/ui/settings/backup_copy.dart';
+import 'package:miuchio/ui/settings/backup_page.dart';
 import 'package:miuchio/ui/settings/blocked_page.dart';
 import 'package:miuchio/ui/settings/delete_account_screen.dart';
 import 'package:miuchio/ui/settings/debug_log_copy.dart';
@@ -172,6 +175,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (mounted) unawaited(context.read<AvatarPublisher?>()?.sync());
   }
 
+  BackupWriter? get _backup => context.read<BackupWriter?>();
+
   Future<void> _open(Widget page) =>
       Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
 
@@ -256,11 +261,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               : 'Keep photos',
                           onTap: () => _open(const LeavingPage()),
                         ),
-                        SettingsRow(
-                          lead: SettingsRow.icon(Icons.cloud_outlined),
-                          title: 'Backup',
-                          value: 'Not yet',
-                          onTap: () => _open(const BackupPage()),
+                        StreamBuilder<BackupStatus>(
+                          stream: _backup?.statuses,
+                          initialData: _backup?.status,
+                          builder: (_, snap) => SettingsRow(
+                            lead: SettingsRow.icon(Icons.cloud_outlined),
+                            title: BackupCopy.title,
+                            value: BackupCopy.rowValue(
+                                snap.data ?? BackupStatus.loading),
+                            onTap: () => _open(const BackupPage()),
+                          ),
                         ),
                         SettingsRow(
                           lead: SettingsRow.icon(Icons.storage_rounded),

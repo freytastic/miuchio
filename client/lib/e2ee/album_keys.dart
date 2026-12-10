@@ -34,6 +34,12 @@ class AlbumKeyStore {
     });
   }
 
+  // After a restore or cleanup changed the store underneath
+  Future<void> reload() {
+    _initFuture = null;
+    return initialize();
+  }
+
   Future<void> _rebuildPresence() async {
     final handles = await _store.list(labelPrefix: kAlbumLabelPrefix);
     _present.clear();

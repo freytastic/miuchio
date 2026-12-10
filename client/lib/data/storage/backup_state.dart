@@ -10,6 +10,7 @@ const String kBackupCodeLabel = 'miuchio.backup.code';
 // Not secret and rewritten on every upload, so kept out of the key store
 const String _kVersionKey = 'miuchio.backup.version';
 const String _kAttentionKey = 'miuchio.backup.attention';
+const String _kUnconfirmedKey = 'miuchio.backup.unconfirmed';
 
 class BackupState implements BackupLocal {
   final SecureKeyStore _keys;
@@ -54,9 +55,41 @@ class BackupState implements BackupLocal {
     });
   }
 
-  Future<KeyHandle?> _code() async {
-    final all = await _keys.list(labelPrefix: kBackupCodeLabel);
-    final exact = all.where((h) => h.label == kBackupCodeLabel);
-    return exact.isEmpty ? null : exact.first;
+  // The new code comes before the old one goes, so one is always readable
+  @override
+  Future<void> saveCode(RecoveryCode code) async {
+    final old = await _codes();
+    final added = await _keys.put(kBackupCodeLabel, code.bytes);
+    for (final h in old) {
+      if (h.id != added.id) await _keys.delete(h);
+    }
   }
+
+  @override
+  Future<String?> unconfirmed() => _kv.read(key: _kUnconfirmedKey);
+
+  @override
+  Future<void> saveUnconfirmed(String? digest) => digest == null
+      ? _kv.delete(key: _kUnconfirmedKey)
+      : _kv.write(key: _kUnconfirmedKey, value: digest);
+
+  @override
+  Future<void> clear() async {
+    for (final h in await _codes()) {
+      await _keys.delete(h);
+    }
+    for (final k in [_kVersionKey, _kAttentionKey, _kUnconfirmedKey]) {
+      await _kv.delete(key: k);
+    }
+  }
+
+  Future<KeyHandle?> _code() async {
+    final all = await _codes();
+    return all.isEmpty ? null : all.first;
+  }
+
+  Future<List<KeyHandle>> _codes() async => [
+        for (final h in await _keys.list(labelPrefix: kBackupCodeLabel))
+          if (h.label == kBackupCodeLabel) h,
+      ];
 }

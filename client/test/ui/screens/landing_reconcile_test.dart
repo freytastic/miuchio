@@ -40,6 +40,7 @@ void main() {
         hasResidualVault: () async => residual,
         readServerIdentity: () async =>
             (state: server, ik: serverIk, lk: serverLk),
+        restorePending: () async => false,
       );
 
   // Reconciliation must outlive Landing's replacement by MainShell

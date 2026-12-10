@@ -9,6 +9,8 @@ import 'package:miuchio/e2ee/backup_crypto.dart';
 import 'package:miuchio/e2ee/backup_mutations.dart';
 import 'package:miuchio/e2ee/identity.dart';
 
+import 'memory_backup_local.dart';
+
 const _userId = '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0';
 final _code = RecoveryCode.generate();
 
@@ -32,11 +34,27 @@ BackupBundle _bundle(int value) => BackupBundle(
 class _Remote implements BackupRemote {
   final List<Completer<int>> calls = [];
   final List<int> uploaded = [];
+  final List<int> expected = [];
+  final List<int> deleted = [];
+  Uint8List? lastBlob;
+  // The live file the server holds
+  ({int version, Uint8List blob})? live;
+
+  @override
+  Future<({int version, Uint8List blob})?> fetch() async => live;
+
+  @override
+  Future<void> delete({required int expectedVersion}) async {
+    deleted.add(expectedVersion);
+    live = null;
+  }
 
   @override
   Future<int> put({required int expectedVersion, required Uint8List blob}) {
     final c = Completer<int>();
     calls.add(c);
+    expected.add(expectedVersion);
+    lastBlob = blob;
     return c.future.then((v) async {
       final bundle = BackupBundle.decode(
           await openBackup(
@@ -50,37 +68,13 @@ class _Remote implements BackupRemote {
   }
 }
 
-class _Local implements BackupLocal {
-  int? stored;
-  BackupAttention? attentionSaved;
-  // Held open to keep the writer loading
-  Future<void> loading = Future.value();
-  _Local(this.stored);
-
-  @override
-  Future<int?> version() async {
-    await loading;
-    return stored;
-  }
-
-  @override
-  Future<void> saveVersion(int version) async => stored = version;
-  @override
-  Future<BackupAttention?> attention() async => attentionSaved;
-  @override
-  Future<void> saveAttention(BackupAttention? a) async => attentionSaved = a;
-  @override
-  Future<T> useCode<T>(Future<T> Function(RecoveryCode code) fn) =>
-      fn(RecoveryCode.fromBytes(_code.bytes));
-}
-
 void main() {
   late BackupMutations mutations;
   late _Remote remote;
   late int value;
   var reads = 0;
 
-  BackupWriter writer(_Local local,
+  BackupWriter writer(MemoryBackupLocal local,
           {Duration retry = const Duration(hours: 1),
           bool failFirstRead = false}) =>
       BackupWriter(
@@ -96,7 +90,7 @@ void main() {
         retryDelays: [retry, retry, retry],
       );
 
-  Future<BackupWriter> admitted(_Local local) async {
+  Future<BackupWriter> admitted(MemoryBackupLocal local) async {
     final w = writer(local);
     await w.start();
     w.admit(_userId);
@@ -143,7 +137,7 @@ void main() {
   });
 
   test('flushNow waits for an upload that started after the change', () async {
-    final w = await admitted(_Local(4));
+    final w = await admitted(MemoryBackupLocal(4, code: _code.bytes));
 
     final first = w.flushNow();
     await settle();
@@ -165,7 +159,7 @@ void main() {
   });
 
   test('a conflict stops uploads and blocks publishing', () async {
-    final local = _Local(4);
+    final local = MemoryBackupLocal(4, code: _code.bytes);
     final w = await admitted(local);
 
     final flush = w.flushNow();
@@ -182,14 +176,15 @@ void main() {
   });
 
   test('a restart keeps a conflict and uploads nothing', () async {
-    final local = _Local(4)..attentionSaved = BackupAttention.conflict;
+    final local = MemoryBackupLocal(4, code: _code.bytes)
+      ..attentionSaved = BackupAttention.conflict;
     final w = await admitted(local);
     await expectLater(w.flushNow(), throwsA(isA<BackupBlocked>()));
     expect(remote.calls, isEmpty);
   });
 
   test('nothing uploads until the account gate accepts the keys', () async {
-    final w = writer(_Local(4));
+    final w = writer(MemoryBackupLocal(4, code: _code.bytes));
     await w.start();
     await mutations.run(() async => value = 1);
     await expectLater(mutations.beforePublish(), throwsA(isA<BackupPaused>()));
@@ -204,7 +199,7 @@ void main() {
   });
 
   test('publishing waits for backup state to load', () async {
-    final local = _Local(4);
+    final local = MemoryBackupLocal(4, code: _code.bytes);
     final loaded = Completer<void>();
     local.loading = loaded.future;
     final w = writer(local);
@@ -223,7 +218,7 @@ void main() {
   });
 
   test('an admission during loading still uploads once loaded', () async {
-    final local = _Local(4);
+    final local = MemoryBackupLocal(4, code: _code.bytes);
     final loaded = Completer<void>();
     local.loading = loaded.future;
     final w = BackupWriter(
@@ -246,14 +241,15 @@ void main() {
   });
 
   test('a failed load refuses publishing', () async {
-    final local = _Local(4)..loading = Future.error(StateError('locked'));
+    final local = MemoryBackupLocal(4, code: _code.bytes)
+      ..loading = Future.error(StateError('locked'));
     final w = writer(local);
     await expectLater(w.start(), throwsStateError);
     await expectLater(mutations.beforePublish(), throwsStateError);
   });
 
   test('a response arriving after stop persists nothing', () async {
-    final local = _Local(4);
+    final local = MemoryBackupLocal(4, code: _code.bytes);
     final w = await admitted(local);
     // Waiting publishes are refused once the wipe begins
     final flush = expectLater(w.flushNow(), throwsA(isA<BackupPaused>()));
@@ -276,7 +272,7 @@ void main() {
   });
 
   test('a failed snapshot is retried', () async {
-    final w = writer(_Local(4),
+    final w = writer(MemoryBackupLocal(4, code: _code.bytes),
         retry: const Duration(milliseconds: 10), failFirstRead: true);
     await w.start();
     w.admit(_userId);
@@ -289,8 +285,124 @@ void main() {
     expect(w.status, BackupStatus.upToDate);
   });
 
+  test('turning on replaces a live file and confirms the first upload',
+      () async {
+    remote.live = (version: 7, blob: Uint8List(1));
+    final local = MemoryBackupLocal(null);
+    final w = await admitted(local);
+
+    final on = w.enable(RecoveryCode.fromBytes(_code.bytes));
+    await settle();
+    remote.calls.single.completeError(const BackupConflict());
+    await settle();
+    expect(remote.calls, hasLength(2));
+    remote.calls.last.complete(8);
+    await on;
+
+    expect(remote.expected, [0, 7]);
+    expect(local.stored, 8);
+    expect(local.code, _code.bytes);
+    expect(w.status, BackupStatus.upToDate);
+  });
+
+  test('a caller zeroing its code while turning on saves the real code',
+      () async {
+    final local = MemoryBackupLocal(null);
+    final saving = Completer<void>();
+    local.saving = saving.future;
+    final w = await admitted(local);
+
+    final screen = RecoveryCode.fromBytes(_code.bytes);
+    final on = w.enable(screen);
+    await settle();
+    // The setup screen is left mid save and disposes its copy
+    screen.zero();
+    saving.complete();
+    await settle();
+    remote.calls.single.complete(1);
+    await on;
+
+    expect(local.code, _code.bytes);
+    expect(remote.uploaded, [0], reason: 'sealed under the real code');
+  });
+
+  test('a lost first answer keeps backup on and settles on the next upload',
+      () async {
+    final local = MemoryBackupLocal(null);
+    final w = await admitted(local);
+    final on = w.enable(RecoveryCode.fromBytes(_code.bytes));
+    await settle();
+    remote.live = (version: 1, blob: remote.lastBlob!);
+    remote.calls.single.completeError(StateError('connection reset'));
+    await expectLater(on, throwsStateError);
+
+    expect(w.status, isNot(BackupStatus.off));
+    expect(local.code, _code.bytes);
+    expect(local.stored, 0);
+
+    // A restart picks up from what was persisted
+    final again = await admitted(local);
+    await mutations.run(() async => value = 1);
+    final flush = again.flushNow();
+    await settle();
+    remote.calls.last.complete(2);
+    await flush;
+    expect(remote.expected, [0, 1]);
+    expect(local.stored, 2);
+    expect(local.attentionSaved, isNull);
+  });
+
+  test('a first file the server refuses turns backup back off', () async {
+    final local = MemoryBackupLocal(null);
+    final w = await admitted(local);
+    final on = w.enable(RecoveryCode.fromBytes(_code.bytes));
+    await settle();
+    remote.calls.single.completeError(const BackupTooLarge());
+    await expectLater(on, throwsA(isA<BackupTooLarge>()));
+
+    expect(w.status, BackupStatus.off);
+    expect(local.code, isNull);
+    expect(local.stored, isNull);
+    expect(local.attentionSaved, isNull);
+  });
+
+  test('a lost answer is taken as this phone\'s own file, not a conflict',
+      () async {
+    final local = MemoryBackupLocal(4, code: _code.bytes);
+    final w = await admitted(local);
+    final first = w.flushNow();
+    await settle();
+    // The server stores the file but the answer never arrives
+    remote.live = (version: 5, blob: remote.lastBlob!);
+    remote.calls.single.completeError(StateError('connection reset'));
+    await expectLater(first, throwsStateError);
+
+    await mutations.run(() async => value = 1);
+    final second = w.flushNow();
+    await settle();
+    remote.calls.last.complete(6);
+    await second;
+    expect(remote.expected, [4, 5]);
+    expect(local.stored, 6);
+    expect(local.attentionSaved, isNull);
+  });
+
+  test('turning off deletes the server copy before the code', () async {
+    final local = MemoryBackupLocal(4, code: _code.bytes);
+    final w = await admitted(local);
+    await w.disable();
+
+    expect(remote.deleted, [4]);
+    expect(local.code, isNull);
+    expect(local.stored, isNull);
+    expect(w.status, BackupStatus.off);
+    await mutations.run(() async => value = 1);
+    await mutations.beforePublish();
+    expect(remote.calls, isEmpty);
+  });
+
   test('off does nothing', () async {
-    final w = await admitted(_Local(null));
+    final w = await admitted(MemoryBackupLocal(null, code: _code.bytes));
     await mutations.run(() async => value = 1);
     await w.flushNow();
     expect(reads, 0);

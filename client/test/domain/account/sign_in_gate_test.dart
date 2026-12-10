@@ -31,6 +31,7 @@ void main() {
     ServerIdentityState server = ServerIdentityState.unpublished,
     Uint8List? serverIk,
     Uint8List? serverLk,
+    bool restorePending = false,
   }) =>
       SignInGate(
         owner: owner,
@@ -38,6 +39,7 @@ void main() {
         hasResidualVault: () async => residualVault,
         readServerIdentity: () async =>
             (state: server, ik: serverIk, lk: serverLk),
+        restorePending: () async => restorePending,
       );
 
   group('admits, before any credential is written', () {
@@ -125,6 +127,20 @@ void main() {
 
       expect(outcome, AccountGateOutcome.proceed);
       expect(await owner.read(), userA);
+    });
+
+    test('a half done restore keeps matching keys locked', () async {
+      await owner.bind(userA);
+      final outcome = await gate(
+        localIk: ikA,
+        localLk: lkA,
+        server: ServerIdentityState.published,
+        serverIk: ikA,
+        serverLk: lkA,
+        restorePending: true,
+      ).resolve(userA);
+
+      expect(outcome, AccountGateOutcome.lostDevice);
     });
   });
 }

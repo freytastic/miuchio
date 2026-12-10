@@ -21,6 +21,8 @@ import 'package:miuchio/data/api/user_api.dart';
 import 'package:miuchio/e2ee/identity.dart';
 import 'package:miuchio/ui/providers/app_state.dart';
 import 'package:miuchio/ui/screens/main_shell.dart';
+import 'package:miuchio/ui/screens/restore_screen.dart';
+import 'package:miuchio/ui/settings/backup_setup_screen.dart';
 import 'package:miuchio/ui/theme/warm_tokens.dart';
 import 'package:miuchio/ui/widgets/caret_blink.dart';
 import 'package:miuchio/ui/widgets/external_link.dart';
@@ -219,7 +221,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         setState(() => _busy = false);
         switch (outcome) {
           case AccountGateOutcome.lostDevice:
-            _showKeysLost();
+            await _showKeysLost(pending.userId);
           case AccountGateOutcome.blockedDifferentAccount:
           case AccountGateOutcome.unclaimedVault:
             _showBelongsToAnother();
@@ -249,6 +251,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       unawaited(context.read<RealtimeService>().connect());
 
       final messenger = ScaffoldMessenger.of(context);
+      final navigator = Navigator.of(context);
       FocusManager.instance.primaryFocus?.unfocus();
       setState(() {
         _phase = _Phase.done;
@@ -258,7 +261,9 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       if (!mounted) return;
       _goHome();
       // Keep keystore work off the sign in transition
-      unawaited(_bootstrapInBackground(identity, messenger));
+      unawaited(_bootstrapInBackground(identity, messenger,
+          suggestBackup:
+              outcome == AccountGateOutcome.newAccount ? navigator : null));
     } on AccountDeletingException {
       if (!mounted) return;
       _otpCtrl.clear();
@@ -281,8 +286,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     }
   }
 
+  // A new account is offered backup once its keys exist
   Future<void> _bootstrapInBackground(
-      IdentityService identity, ScaffoldMessengerState messenger) async {
+      IdentityService identity, ScaffoldMessengerState messenger,
+      {NavigatorState? suggestBackup}) async {
     try {
       await identity.bootstrap();
     } on BootstrapAccountConflictException {
@@ -300,6 +307,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       ));
       return;
     }
+    unawaited(suggestBackup?.push(
+        MaterialPageRoute<void>(builder: (_) => const BackupSetupScreen())));
     try {
       await identity.replenishOpks(
         target: kTargetOpkPool,
@@ -339,8 +348,11 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     ));
   }
 
-  void _showKeysLost() {
-    Navigator.of(context).push(MaterialPageRoute<void>(
+  Future<void> _showKeysLost(String userId) async {
+    final me = await UserService().getMe();
+    if (!mounted) return;
+    final hasBackup = me?['has_backup'] == true;
+    unawaited(Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => AccountKeysLostScreen(
         onDismiss: (_) {
           Navigator.of(context).pop();
@@ -351,8 +363,12 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           });
         },
         onDeleteAndStartOver: startDeletionFlow,
+        onRestore: hasBackup
+            ? (ctx) => Navigator.of(ctx).push(MaterialPageRoute<void>(
+                builder: (_) => RestoreScreen(userId: userId)))
+            : null,
       ),
-    ));
+    )));
   }
 
   void _showError(String message) {

@@ -1,13 +1,15 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:cryptography/cryptography.dart' as cg;
 import 'package:miuchio/crypto/uuid_bytes.dart';
 import 'package:miuchio/e2ee/backup_bundle.dart';
 import 'package:miuchio/e2ee/backup_crypto.dart';
 import 'package:miuchio/e2ee/backup_mutations.dart';
 
-enum BackupStatus { off, upToDate, waiting, attention }
+enum BackupStatus { loading, off, upToDate, waiting, attention }
 
 enum BackupAttention {
   // Another phone wrote the backup, most likely during a move
@@ -40,8 +42,12 @@ class BackupBlocked implements Exception {
 }
 
 abstract class BackupRemote {
+  // Null when the account has no live backup
+  Future<({int version, Uint8List blob})?> fetch();
   // Returns the new version. Throws BackupConflict or BackupTooLarge
   Future<int> put({required int expectedVersion, required Uint8List blob});
+  // Throws BackupConflict when the version moved or nothing is live
+  Future<void> delete({required int expectedVersion});
 }
 
 // What this phone keeps about its backup. A null version means backup is off
@@ -51,6 +57,12 @@ abstract class BackupLocal {
   Future<BackupAttention?> attention();
   Future<void> saveAttention(BackupAttention? attention);
   Future<T> useCode<T>(Future<T> Function(RecoveryCode code) fn);
+  Future<void> saveCode(RecoveryCode code);
+  // Digest of a file sent without a confirmed answer, null when none
+  Future<String?> unconfirmed();
+  Future<void> saveUnconfirmed(String? digest);
+  // Everything above, for turning backup off
+  Future<void> clear();
 }
 
 // Keeps the server's backup in step with this phone, one upload at a time,
@@ -69,6 +81,8 @@ class BackupWriter {
   // The account whose keys the gate accepted, null until then
   String? _account;
   bool _stopped = false;
+  // Turning off, so nothing uploads while the server copy goes
+  bool _leaving = false;
   // The newest generation an upload confirmed
   int _confirmed = -1;
   int _failures = 0;
@@ -76,7 +90,7 @@ class BackupWriter {
   Timer? _timer;
   StreamSubscription<void>? _changes;
 
-  BackupStatus _status = BackupStatus.off;
+  BackupStatus _status = BackupStatus.loading;
   final StreamController<BackupStatus> _statuses =
       StreamController<BackupStatus>.broadcast();
 
@@ -110,7 +124,8 @@ class BackupWriter {
   bool get _blocked =>
       _attention == BackupAttention.conflict ||
       _attention == BackupAttention.tooLarge;
-  bool get _uploading => _on && _account != null && !_blocked && !_stopped;
+  bool get _uploading =>
+      _on && _account != null && !_blocked && !_stopped && !_leaving;
 
   // A failed load leaves every publish refused
   Future<void> start() async {
@@ -170,11 +185,141 @@ class BackupWriter {
     if (!_on) return;
     final target = _mutations.generation;
     while (_confirmed < target) {
-      if (_stopped || _account == null) throw const BackupPaused();
+      if (_stopped || _leaving || _account == null) {
+        throw const BackupPaused();
+      }
       if (_blocked) throw BackupBlocked(_attention!);
       await _upload();
     }
   }
+
+  // Turns backup on with a code the user confirmed they saved, returning once
+  // the first file is on the server. Any live file there is replaced, since
+  // only the phone the account gate accepted gets this far. Only a refused
+  // file turns it back off. Any other failure may have reached the server, so
+  // backup stays on with the user's code and keeps retrying
+  Future<void> enable(RecoveryCode code) async {
+    // Copied before any wait, so a caller zeroing its own copy cannot reach
+    // the bytes that get saved
+    final own = RecoveryCode.fromBytes(code.bytes);
+    try {
+      await _loaded.future;
+      if (_stopped || _account == null) throw const BackupPaused();
+      if (_on) throw StateError('backup is already on');
+      await _local.saveCode(own);
+      await _local.saveAttention(null);
+      // Persisted before the first upload, so a lost answer or a restart
+      // settles through the unconfirmed digest instead of reading as off
+      await _local.saveVersion(0);
+    } finally {
+      own.zero();
+    }
+    _attention = null;
+    _confirmed = -1;
+    _failures = 0;
+    _version = 0;
+    _setStatus();
+    try {
+      try {
+        await flushNow();
+      } on BackupConflict {
+        await _setAttention(null);
+        final live = await _remote.fetch();
+        if (live != null) {
+          _version = live.version;
+          await _local.saveVersion(live.version);
+        }
+        await flushNow();
+      }
+    } on BackupConflict {
+      await _turnBackOff();
+      rethrow;
+    } on BackupTooLarge {
+      await _turnBackOff();
+      rethrow;
+    } catch (_) {
+      // A failed fetch schedules nothing on its own
+      if (_uploading && _timer?.isActive != true) {
+        _schedule(_retryDelays.first);
+      }
+      rethrow;
+    }
+  }
+
+  // The server refused every file this call sent, so none of it is live
+  Future<void> _turnBackOff() async {
+    if (_stopped) return;
+    _timer?.cancel();
+    _version = null;
+    _attention = null;
+    try {
+      await _local.clear();
+    } catch (_) {}
+    _setStatus();
+  }
+
+  // Deletes the server copy, then the code and state on this phone
+  Future<void> disable() async {
+    await _loaded.future;
+    if (!_on) return;
+    _leaving = true;
+    _timer?.cancel();
+    try {
+      try {
+        await _inFlight;
+      } catch (_) {}
+      try {
+        await _remote.delete(expectedVersion: _version!);
+      } on BackupConflict {
+        // Moved by a lost answer or another phone. Off means gone either way
+        final live = await _remote.fetch();
+        if (live != null) await _remote.delete(expectedVersion: live.version);
+      }
+      await _local.clear();
+      _version = null;
+      _attention = null;
+      _confirmed = -1;
+      _failures = 0;
+    } finally {
+      _leaving = false;
+      _setStatus();
+      markDirty();
+    }
+  }
+
+  // After a conflict, replaces the server copy with this phone's. Otherwise
+  // tries again now
+  Future<void> retry() async {
+    await _loaded.future;
+    if (!_on) return;
+    if (_attention == BackupAttention.conflict) {
+      final live = await _remote.fetch();
+      if (live != null) {
+        _version = live.version;
+        await _local.saveVersion(live.version);
+      }
+    }
+    _failures = 0;
+    await _setAttention(null);
+    await flushNow();
+  }
+
+  // A restore installed this version's keys and code. Uploads resume once the
+  // gate admits this phone, starting with a fresh file
+  Future<void> adoptRestored(int version) async {
+    await _loaded.future;
+    await _local.saveVersion(version);
+    await _local.saveAttention(null);
+    await _local.saveUnconfirmed(null);
+    _version = version;
+    _attention = null;
+    _confirmed = -1;
+    _failures = 0;
+    _setStatus();
+  }
+
+  // The current code for showing again, as display groups
+  Future<List<String>> codeGroups() => _local.useCode((c) async => c.groups);
 
   Future<void> _upload() =>
       _inFlight ??= _uploadOnce().whenComplete(() => _inFlight = null);
@@ -202,10 +347,11 @@ class BackupWriter {
         }
       });
       if (_stopped) return;
-      final version = await _remote.put(expectedVersion: _version!, blob: blob);
+      final version = await _send(blob);
       if (_stopped) return;
       _version = version;
       await _local.saveVersion(version);
+      await _local.saveUnconfirmed(null);
       _confirmed = max(_confirmed, snap.generation);
       _failures = 0;
       if (_attention == BackupAttention.failing) await _setAttention(null);
@@ -232,6 +378,25 @@ class BackupWriter {
     }
   }
 
+  // A lost answer leaves the server one version ahead holding this phone's
+  // own file, which would otherwise read as another phone's conflict
+  Future<int> _send(Uint8List blob) async {
+    final earlier = await _local.unconfirmed();
+    if (earlier != null) {
+      final live = await _remote.fetch();
+      if (live != null && await _digest(live.blob) == earlier) {
+        _version = live.version;
+        await _local.saveVersion(live.version);
+      }
+      await _local.saveUnconfirmed(null);
+    }
+    await _local.saveUnconfirmed(await _digest(blob));
+    return _remote.put(expectedVersion: _version!, blob: blob);
+  }
+
+  static Future<String> _digest(Uint8List blob) async =>
+      base64Encode((await cg.Sha256().hash(blob)).bytes);
+
   void _schedule(Duration after) {
     _timer?.cancel();
     _timer = Timer(after, () {
@@ -248,6 +413,7 @@ class BackupWriter {
   }
 
   void _setStatus() {
+    if (!_loaded.isCompleted) return;
     final next = !_on
         ? BackupStatus.off
         : _attention != null

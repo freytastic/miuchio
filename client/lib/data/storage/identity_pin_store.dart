@@ -203,6 +203,31 @@ class IdentityPinStore {
     await flush();
   }
 
+  // Replaces everything with a restored backup, durable before returning
+  Future<void> restoreTrust(BackupTrust t) async {
+    _gen++;
+    _flushTimer?.cancel();
+    _pins
+      ..clear()
+      ..addAll(t.pins);
+    _verified
+      ..clear()
+      ..addAll(t.verified);
+    _signers
+      ..clear()
+      ..addAll(t.signers);
+    _creating
+      ..clear()
+      ..addAll(t.creating);
+    _authority
+      ..clear()
+      ..addAll(t.authority);
+    _savingAuthority.clear();
+    _onChanged();
+    await flush();
+    if (_writeFailed) throw const FileSystemException('trust not saved');
+  }
+
   // Full account reset only : NOT called on a normal logout (see class note)
   Future<void> clear() async {
     _gen++;

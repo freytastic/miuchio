@@ -360,6 +360,24 @@ void main() {
     });
   });
 
+  test('a restored phone changes no signed prekey before album keys catch up',
+      () async {
+    final t0 = DateTime.utc(2026, 5, 4, 12);
+    var now = t0;
+    final r = await _newService(clock: () => now);
+    await r.svc.bootstrap();
+    await r.labels.markCatchUpFirst();
+    now = t0.add(const Duration(days: 31));
+
+    await r.svc.settleSpkState();
+    expect(r.api.rotateCalls, 0);
+
+    expect(await r.svc.albumKeysCaughtUp(), isTrue);
+    await r.svc.settleSpkState();
+    expect(r.api.rotateCalls, 1);
+    expect(await r.svc.albumKeysCaughtUp(), isFalse);
+  });
+
   // The publish gate stands in for BackupWriter.flushNow
   group('with backup on', () {
     final t0 = DateTime.utc(2026, 5, 4, 12);

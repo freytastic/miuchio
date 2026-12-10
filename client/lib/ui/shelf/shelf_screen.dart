@@ -14,6 +14,7 @@ import 'package:miuchio/ui/album/album_copy.dart';
 import 'package:miuchio/ui/album/album_rename.dart';
 import 'package:miuchio/ui/providers/app_state.dart';
 import 'package:miuchio/ui/shelf/album_print.dart';
+import 'package:miuchio/ui/shelf/backup_note.dart';
 import 'package:miuchio/ui/shelf/develop_store.dart';
 import 'package:miuchio/ui/shelf/print_style.dart';
 import 'package:miuchio/ui/shelf/shelf_bench.dart';
@@ -315,6 +316,7 @@ class _Scroll extends StatelessWidget {
             ),
           ),
           SliverToBoxAdapter(child: _Say(headline: headline)),
+          const SliverToBoxAdapter(child: BackupNote()),
           if (albums.isEmpty)
             SliverToBoxAdapter(child: _Blank(onTap: onCreateAlbum))
           else ...[

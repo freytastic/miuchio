@@ -3,13 +3,14 @@ import 'dart:typed_data';
 
 import 'package:miuchio/data/api/api_client.dart';
 import 'package:miuchio/data/api/api_error.dart';
+import 'package:miuchio/domain/backup/backup_restore.dart';
 import 'package:miuchio/domain/backup/backup_writer.dart';
 
-class HttpBackupApi implements BackupRemote {
+class HttpBackupApi implements BackupRemote, RestoreRemote {
   final ApiClient _client;
   HttpBackupApi(this._client);
 
-  // Null when the account has no backup
+  @override
   Future<({int version, Uint8List blob})?> fetch() async {
     try {
       final resp = await _client.get('/users/me/backup');
@@ -35,10 +36,11 @@ class HttpBackupApi implements BackupRemote {
         return (body['version'] as num).toInt();
       });
 
+  @override
   Future<void> delete({required int expectedVersion}) => _guard(() => _client
       .delete('/users/me/backup', body: {'expected_version': expectedVersion}));
 
-  // Signs out every other phone of the account
+  @override
   Future<void> restored({required int version}) => _guard(() =>
       _client.post('/users/me/backup/restored', body: {'version': version}));
 
