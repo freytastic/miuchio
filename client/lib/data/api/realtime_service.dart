@@ -20,6 +20,10 @@ class RealtimeService {
   WebSocketChannel? _channel;
   bool _active = false;
   bool _terminated = false;
+  // Bumped by every connect and disconnect, so a loop from an earlier run
+  // whose ticket arrives late opens nothing
+  int _run = 0;
+  Completer<void>? _backoff;
 
   RealtimeService(this._api);
 
@@ -31,40 +35,47 @@ class RealtimeService {
   Future<void> connect() async {
     if (_active || _terminated) return;
     _active = true;
-    _connectLoop();
+    _connectLoop(++_run);
   }
 
-  Future<void> _connectLoop() async {
-    while (_active) {
+  bool _current(int run) => _active && run == _run;
+
+  Future<void> _connectLoop(int run) async {
+    while (_current(run)) {
       try {
-        await _connectOnce();
-        if (_active) DebugLog.record(DebugEvent.liveDropped, reason: 'closed');
+        await _connectOnce(run);
+        if (_current(run)) {
+          DebugLog.record(DebugEvent.liveDropped, reason: 'closed');
+        }
       } catch (e) {
-        if (!_active) return;
+        if (!_current(run)) return;
         DebugLog.record(DebugEvent.liveDropped, reason: Trace.reasonOf(e));
         // Back off before retrying after a connection failure
-        await Future.delayed(const Duration(seconds: 3));
+        final backoff = _backoff = Completer<void>();
+        await Future.any(
+            [Future<void>.delayed(const Duration(seconds: 3)), backoff.future]);
       }
     }
   }
 
-  Future<void> _connectOnce() async {
+  Future<void> _connectOnce(int run) async {
     // The bearer token buys a short lived ticket and never enters the WS URL
     final resp = await _api.post('/ws-ticket');
+    if (!_current(run)) return;
     final data = jsonDecode(resp.body) as Map<String, dynamic>;
     final ticket = data['ticket'] as String;
 
-    _channel =
+    final channel = _channel =
         WebSocketChannel.connect(buildWsUri(AppConstants.baseURL, ticket));
     _connectedController.add(null);
     // Connected fires before the upgrade settles, so log only a real handshake
-    unawaited(_channel!.ready.then(
+    unawaited(channel.ready.then(
       (_) => DebugLog.record(DebugEvent.liveConnected),
       onError: (_) {},
     ));
 
-    await for (final raw in _channel!.stream) {
-      if (!_active) break;
+    await for (final raw in channel.stream) {
+      if (!_current(run)) break;
       if (raw is! String) continue;
       try {
         final map = jsonDecode(raw) as Map<String, dynamic>;
@@ -86,10 +97,16 @@ class RealtimeService {
     return Uri.parse('$wsBase/ws?ticket=$ticket');
   }
 
+  // Once this returns no socket opens and no event or connected fires until
+  // the next connect
   Future<void> disconnect() async {
     _active = false;
-    await _channel?.sink.close();
+    _run++;
+    final backoff = _backoff;
+    if (backoff != null && !backoff.isCompleted) backoff.complete();
+    final channel = _channel;
     _channel = null;
+    await channel?.sink.close();
   }
 
   // Prevents later connect calls from reopening the wiped service graph
