@@ -37,6 +37,9 @@ class _Remote implements BackupRemote {
   final List<int> expected = [];
   final List<int> deleted = [];
   Uint8List? lastBlob;
+  // Codes a file may be locked with, and which one opened each upload
+  final List<RecoveryCode> codes = [_code];
+  final List<int> lockedWith = [];
   // The live file the server holds
   ({int version, Uint8List blob})? live;
 
@@ -56,14 +59,21 @@ class _Remote implements BackupRemote {
     expected.add(expectedVersion);
     lastBlob = blob;
     return c.future.then((v) async {
-      final bundle = BackupBundle.decode(
-          await openBackup(
-              key: await RecoveryCode.fromBytes(_code.bytes).backupKey(),
+      for (var i = 0; i < codes.length; i++) {
+        final Uint8List plain;
+        try {
+          plain = await openBackup(
+              key: await RecoveryCode.fromBytes(codes[i].bytes).backupKey(),
               userId: uuidToBytes(_userId)!,
-              wire: blob),
-          userId: _userId);
-      uploaded.add(bundle.spkTs!);
-      return v;
+              wire: blob);
+        } on BackupUnreadable {
+          continue;
+        }
+        uploaded.add(BackupBundle.decode(plain, userId: _userId).spkTs!);
+        lockedWith.add(i);
+        return v;
+      }
+      throw StateError('no code opens the upload');
     });
   }
 }
@@ -385,6 +395,94 @@ void main() {
     expect(remote.expected, [4, 5]);
     expect(local.stored, 6);
     expect(local.attentionSaved, isNull);
+  });
+
+  test('a new code locks the next file and becomes current once it is saved',
+      () async {
+    final local = MemoryBackupLocal(4, code: _code.bytes);
+    final w = await admitted(local);
+    final fresh = RecoveryCode.generate();
+    remote.codes.add(fresh);
+
+    // An upload locked with the old code is already on its way
+    final early = w.flushNow();
+    await settle();
+    final change = w.changeCode(RecoveryCode.fromBytes(fresh.bytes));
+    await settle();
+    remote.calls.single.complete(5);
+    await early;
+    await pumpEventQueue();
+    expect(local.code, _code.bytes, reason: 'the old file does not count');
+    expect(remote.calls, hasLength(2));
+
+    remote.calls.last.complete(6);
+    await change;
+    expect(remote.lockedWith, [0, 1]);
+    expect(local.code, fresh.bytes);
+    expect(local.pending, isNull);
+    expect(await w.codeGroups(), fresh.groups);
+  });
+
+  test('a lost answer for a new code is finished by the next upload',
+      () async {
+    final local = MemoryBackupLocal(4, code: _code.bytes);
+    final w = await admitted(local);
+    final fresh = RecoveryCode.generate();
+    remote.codes.add(fresh);
+
+    final change = w.changeCode(RecoveryCode.fromBytes(fresh.bytes));
+    await settle();
+    remote.live = (version: 5, blob: remote.lastBlob!);
+    remote.calls.single.completeError(StateError('connection reset'));
+    await expectLater(change, throwsA(isA<CodeChangeWaiting>()));
+    expect(local.code, _code.bytes, reason: 'kept until a save is confirmed');
+    expect(local.pending, fresh.bytes);
+
+    // A restart picks up the pending code
+    final again = await admitted(local);
+    await mutations.run(() async => value = 1);
+    final flush = again.flushNow();
+    await settle();
+    remote.calls.last.complete(6);
+    await flush;
+    expect(remote.expected, [4, 5]);
+    expect(remote.lockedWith, [1]);
+    expect(local.code, fresh.bytes);
+    expect(local.pending, isNull);
+  });
+
+  test('a second new code is refused until the first is saved', () async {
+    final local = MemoryBackupLocal(4, code: _code.bytes);
+    final w = await admitted(local);
+    final first = RecoveryCode.generate();
+    remote.codes.add(first);
+
+    // Two calls at once, as a double tap would make
+    final change = w.changeCode(RecoveryCode.fromBytes(first.bytes));
+    final twice = w.changeCode(RecoveryCode.generate());
+    await expectLater(twice, throwsStateError);
+    await settle();
+    remote.calls.single.completeError(StateError('connection reset'));
+    await expectLater(change, throwsA(isA<CodeChangeWaiting>()));
+    expect(w.codeChangeWaiting, isTrue);
+
+    // Still refused after a restart, and the waiting code stays
+    final again = await admitted(local);
+    expect(again.codeChangeWaiting, isTrue);
+    await expectLater(again.changeCode(RecoveryCode.generate()),
+        throwsStateError);
+    expect(local.pending, first.bytes);
+    expect(local.code, _code.bytes);
+  });
+
+  test('a new code is refused while backup needs attention', () async {
+    final local = MemoryBackupLocal(4, code: _code.bytes)
+      ..attentionSaved = BackupAttention.conflict;
+    final w = await admitted(local);
+    await expectLater(w.changeCode(RecoveryCode.generate()),
+        throwsA(isA<BackupBlocked>()));
+    expect(local.pending, isNull);
+    expect(remote.calls, isEmpty);
   });
 
   test('turning off deletes the server copy before the code', () async {

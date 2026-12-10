@@ -57,7 +57,8 @@ class BackupVault implements RestoreTarget {
       SpkSlot.values.any((s) => spkLabel(s) == label) ||
       label.startsWith(kLabelOpkPrefix) ||
       label.startsWith(kAlbumLabelPrefix) ||
-      label == kBackupCodeLabel;
+      label == kBackupCodeLabel ||
+      label == kBackupPendingCodeLabel;
 
   @override
   Future<void> install(BackupBundle bundle, RecoveryCode code,

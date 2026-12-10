@@ -33,8 +33,9 @@ abstract class BackupCopy {
           'Backup hasn’t saved in a while. Check your connection.',
       };
 
+  static const String tryAgain = 'Try again';
   static String attentionAction(BackupAttention a) =>
-      a == BackupAttention.conflict ? 'Replace' : 'Try again';
+      a == BackupAttention.conflict ? 'Replace' : tryAgain;
 
   static String phone({required bool on, required bool lost}) => lost
       ? on
@@ -95,6 +96,27 @@ abstract class BackupCopy {
       'Your code is ready. Miuchio saves the locked copy of your keys as soon '
       'as you’re back online.';
   static const String done = 'Done';
+
+  static const String newCode = 'Make a new recovery code';
+  static const String newIntroTitle = 'Make a new recovery code';
+  static const String newIntroLead =
+      'Do this if someone may have seen your code, or if you lost it. Once '
+      'the new code is saved, your old one stops opening your backup.';
+  static const String makeNew = 'Make my new code';
+  static const String newCodeTitle = 'Your new recovery code';
+  static const String saveNew = 'Save new code';
+  static const String newDoneTitle = 'New code saved';
+  static const String newDoneLead =
+      'Your backup now opens only with your new code. You can throw the old '
+      'one away.';
+  static const String newWaitingLead =
+      'Your new code takes over as soon as your backup saves. Until Backup '
+      'shows it is up to date, keep both your old and new codes.';
+  static const String newCodeWaiting =
+      'Your new code is waiting to be saved. Until then, keep both your old '
+      'and new codes.';
+  static const String newCodeFailed =
+      'Couldn’t save a new code. Open Backup and try again.';
 
   static const String notReady =
       'This phone is still setting up. Try again in a moment.';

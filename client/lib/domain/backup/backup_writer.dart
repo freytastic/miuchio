@@ -33,6 +33,15 @@ class BackupPaused implements Exception {
   const BackupPaused();
 }
 
+// The new code is saved but its first file is not confirmed yet. Uploads keep
+// locking with it, and the first one saved makes it current
+class CodeChangeWaiting implements Exception {
+  final Object cause;
+  const CodeChangeWaiting(this.cause);
+  @override
+  String toString() => 'CodeChangeWaiting($cause)';
+}
+
 // A publish waiting on the backup cannot go ahead
 class BackupBlocked implements Exception {
   final BackupAttention reason;
@@ -56,8 +65,18 @@ abstract class BackupLocal {
   Future<void> saveVersion(int version);
   Future<BackupAttention?> attention();
   Future<void> saveAttention(BackupAttention? attention);
-  Future<T> useCode<T>(Future<T> Function(RecoveryCode code) fn);
+  // Runs with the code new files are locked with: the pending one while it
+  // waits, otherwise the current one. pendingId is null for the current code
+  Future<T> useCode<T>(
+      Future<T> Function(RecoveryCode code, String? pendingId) fn);
   Future<void> saveCode(RecoveryCode code);
+  // Refuses while another pending code waits, since the server may already
+  // hold a file only that one opens
+  Future<void> savePendingCode(RecoveryCode code);
+  Future<bool> hasPendingCode();
+  // Makes the pending code current and drops the old one, when pendingId is
+  // still the code waiting
+  Future<void> promotePendingCode(String pendingId);
   // Digest of a file sent without a confirmed answer, null when none
   Future<String?> unconfirmed();
   Future<void> saveUnconfirmed(String? digest);
@@ -83,6 +102,7 @@ class BackupWriter {
   bool _stopped = false;
   // Turning off, so nothing uploads while the server copy goes
   bool _leaving = false;
+  bool _codePending = false;
   // The newest generation an upload confirmed
   int _confirmed = -1;
   int _failures = 0;
@@ -117,6 +137,7 @@ class BackupWriter {
   }
 
   BackupStatus get status => _status;
+  bool get codeChangeWaiting => _codePending;
   BackupAttention? get attention => _attention;
   Stream<BackupStatus> get statuses => _statuses.stream;
 
@@ -131,9 +152,11 @@ class BackupWriter {
   Future<void> start() async {
     final int? version;
     final BackupAttention? attention;
+    final bool codePending;
     try {
       version = await _local.version();
       attention = await _local.attention();
+      codePending = await _local.hasPendingCode();
     } catch (e, st) {
       if (!_loaded.isCompleted) _loaded.completeError(e, st);
       rethrow;
@@ -141,6 +164,7 @@ class BackupWriter {
     if (_stopped) return;
     _version = version;
     _attention = attention;
+    _codePending = codePending;
     _loaded.complete();
     _changes ??= _mutations.changed.listen((_) => markDirty());
     _setStatus();
@@ -278,6 +302,7 @@ class BackupWriter {
       await _local.clear();
       _version = null;
       _attention = null;
+      _codePending = false;
       _confirmed = -1;
       _failures = 0;
     } finally {
@@ -313,13 +338,54 @@ class BackupWriter {
     await _local.saveUnconfirmed(null);
     _version = version;
     _attention = null;
+    // The restore cleanup removed any pending code
+    _codePending = false;
     _confirmed = -1;
     _failures = 0;
     _setStatus();
   }
 
-  // The current code for showing again, as display groups
-  Future<List<String>> codeGroups() => _local.useCode((c) async => c.groups);
+  // Replaces the code with one the user confirmed they saved, returning once
+  // a file locked with it is on the server. Until then either code may open
+  // the live file, so both are kept. Throws CodeChangeWaiting when the new
+  // code is saved but not yet confirmed, anything else when nothing changed
+  Future<void> changeCode(RecoveryCode code) async {
+    // Copied before any wait, as in enable
+    final own = RecoveryCode.fromBytes(code.bytes);
+    try {
+      await _loaded.future;
+      if (_stopped || _account == null) throw const BackupPaused();
+      if (!_on) throw StateError('backup is off');
+      if (_blocked) throw BackupBlocked(_attention!);
+      if (_codePending) throw StateError('a new code is already waiting');
+      // Claimed before the save, so a second call cannot slip in
+      _codePending = true;
+      try {
+        await _local.savePendingCode(own);
+      } catch (_) {
+        _codePending = await _local.hasPendingCode().catchError((_) => true);
+        rethrow;
+      }
+    } finally {
+      own.zero();
+    }
+    try {
+      // An upload sealed before the save may still be running, and its
+      // confirmation must not count for the new code
+      try {
+        await _inFlight;
+      } catch (_) {}
+      _confirmed = -1;
+      _setStatus();
+      await flushNow();
+    } catch (e) {
+      throw CodeChangeWaiting(e);
+    }
+  }
+
+  // A pending code shows, as it is the one the user now holds
+  Future<List<String>> codeGroups() =>
+      _local.useCode((c, _) async => c.groups);
 
   Future<void> _upload() =>
       _inFlight ??= _uploadOnce().whenComplete(() => _inFlight = null);
@@ -337,11 +403,14 @@ class BackupWriter {
         snap.value.zero();
       }
       final sealed = plaintext;
-      final blob = await _local.useCode((code) async {
+      final (blob, pendingId) = await _local.useCode((code, pendingId) async {
         final key = await code.backupKey();
         try {
-          return await sealBackup(
-              key: key, userId: uuidToBytes(userId)!, plaintext: sealed);
+          return (
+            await sealBackup(
+                key: key, userId: uuidToBytes(userId)!, plaintext: sealed),
+            pendingId
+          );
         } finally {
           key.fillRange(0, key.length, 0);
         }
@@ -352,6 +421,10 @@ class BackupWriter {
       _version = version;
       await _local.saveVersion(version);
       await _local.saveUnconfirmed(null);
+      if (pendingId != null) {
+        await _local.promotePendingCode(pendingId);
+        _codePending = false;
+      }
       _confirmed = max(_confirmed, snap.generation);
       _failures = 0;
       if (_attention == BackupAttention.failing) await _setAttention(null);
