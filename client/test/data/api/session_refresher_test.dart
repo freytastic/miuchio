@@ -73,6 +73,15 @@ void main() {
     expect(outcome, RefreshOutcome.rejected);
   });
 
+  // A moved session clears the phone, not just its sign in
+  test('a session a restore ended says it moved', () async {
+    final outcome = await refresherReturning(() async => http.Response(
+            jsonEncode({'code': 'E_SESSION_MOVED', 'message': 'moved'}), 401))
+        .refresh();
+
+    expect(outcome, RefreshOutcome.moved);
+  });
+
   // A 403 is not the refresh endpoint's dead session signal
   test('a forbidden response leaves the credentials alone', () async {
     final outcome =

@@ -10,6 +10,7 @@ import 'package:miuchio/diagnostics/debug_log.dart';
 import 'package:miuchio/diagnostics/perf_probe.dart';
 import 'package:miuchio/diagnostics/trace.dart';
 import 'package:miuchio/domain/account/account_deletion.dart';
+import 'package:miuchio/ui/backup/moved_screen.dart';
 import 'package:miuchio/ui/screens/account_deletion_screen.dart';
 import 'package:miuchio/ui/screens/landing_screen.dart';
 import 'package:miuchio/ui/screens/onboarding_screen.dart';
@@ -69,11 +70,15 @@ class MiuchioApp extends StatefulWidget {
   final ShelfCoversImpl shelfCovers;
   // Set when an earlier run confirmed a deletion it never saw finish
   final AccountDeletion? resumeDeletion;
+  // Set when an earlier run learned its account moved and may not have
+  // finished clearing
+  final bool resumeMoved;
   const MiuchioApp({
     super.key,
     required this.mediaCacheManager,
     required this.shelfCovers,
     this.resumeDeletion,
+    this.resumeMoved = false,
   });
 
   @override
@@ -127,12 +132,14 @@ class _MiuchioAppState extends State<MiuchioApp> with WidgetsBindingObserver {
       navigatorObservers: [PerfProbe.observer],
       scaffoldMessengerKey: rootMessengerKey,
       theme: Warm.theme,
-      home: widget.resumeDeletion == null
-          ? const LandingPage()
-          : AccountDeletionScreen(
+      home: widget.resumeDeletion != null
+          ? AccountDeletionScreen(
               deletion: widget.resumeDeletion!,
               onNotAccepted: (_) => const LandingPage(),
-            ),
+            )
+          : widget.resumeMoved
+              ? const MovedScreen()
+              : const LandingPage(),
       routes: {
         '/login': (_) => const OnboardingScreen(),
       },

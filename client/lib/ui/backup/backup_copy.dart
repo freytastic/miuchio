@@ -146,6 +146,19 @@ abstract class BackupCopy {
   static const String planFailed = 'Couldn’t reach Miuchio.';
   static const String notDeleted = 'Your account was not deleted. Try again.';
 
+  // Restored on another phone, so this one clears itself
+  static const String movedTitle = 'Your account moved.';
+  static const String movedClearing =
+      'It’s on your other phone now. Clearing this one.';
+  static const String movedClose =
+      'This phone is clear. Close Miuchio and open it again to sign in here.';
+  static const String movedSwipe =
+      'This phone is clear. Swipe Miuchio away and open it again to sign in '
+      'here.';
+  static const String movedStuckTitle = 'Couldn’t clear this phone';
+  static const String movedStuck = 'Some of its data is still here.';
+  static const String closeMiuchio = 'Close Miuchio';
+
   static const String enterTitle = 'Enter your recovery code';
   static const String enterLead = 'Small letters are fine.';
   static const String paste = 'Paste';

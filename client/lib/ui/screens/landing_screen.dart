@@ -23,6 +23,7 @@ import 'package:miuchio/domain/account/account_gate.dart';
 import 'package:miuchio/domain/account/sign_in_gate.dart';
 import 'package:miuchio/domain/backup/backup_writer.dart';
 import 'package:miuchio/ui/backup/keys_lost_screen.dart';
+import 'package:miuchio/ui/backup/moved_screen.dart';
 import 'package:miuchio/ui/backup/welcome_back_screen.dart';
 import 'package:miuchio/e2ee/rotation_recovery.dart';
 import 'package:miuchio/ui/screens/account_conflict_screens.dart';
@@ -210,6 +211,10 @@ void _leaveForOldPhone(BuildContext ctx) =>
 // Use the root navigator after Landing has been replaced
 void _presentGateRefusal(AccountGateOutcome outcome, TerminalWipe wipe,
     {String? restoreFor}) {
+  if (outcome == AccountGateOutcome.moved) {
+    unawaited(presentAccountMoved());
+    return;
+  }
   final Widget screen = switch (outcome) {
     AccountGateOutcome.lostDevice when restoreFor != null => WelcomeBackScreen(
         userId: restoreFor,

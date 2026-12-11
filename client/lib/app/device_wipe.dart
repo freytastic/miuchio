@@ -3,16 +3,18 @@ import 'dart:io';
 import 'package:miuchio/data/storage/deletion_marker.dart';
 import 'package:miuchio/data/storage/install_guard.dart';
 import 'package:miuchio/data/storage/secure_storage.dart';
+import 'package:miuchio/data/storage/session_moved_marker.dart';
 import 'package:miuchio/secure_store/key_store_exceptions.dart';
 import 'package:miuchio/secure_store/secure_key_store.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-// Retain the deletion receipt until verification and the install marker to
-// prevent a later launch from wiping a new sign in
+// Retain the deletion receipt and the moved mark until verification and the
+// install marker to prevent a later launch from wiping a new sign in
 bool _survivesWipe(String name) =>
     name == kDeletionMarkerName ||
+    name == kSessionMovedMarkerName ||
     name == kInstallMarkerName ||
     name.startsWith('com.apple.');
 

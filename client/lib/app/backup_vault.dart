@@ -95,6 +95,10 @@ class BackupVault implements RestoreTarget {
   }
 
   @override
+  Future<void> adoptGeneration(int generation) =>
+      _labels.setKeyGeneration(generation);
+
+  @override
   Future<void> reload() async {
     await _labels.load();
     await _albumKeys.reload();

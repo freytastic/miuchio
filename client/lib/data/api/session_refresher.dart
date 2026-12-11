@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
+import 'package:miuchio/data/api/api_error.dart';
 import 'package:miuchio/data/constants.dart';
 import 'package:miuchio/data/storage/storage_service.dart';
 
@@ -11,6 +12,8 @@ enum RefreshOutcome {
   rejected,
   // Failure did not prove the session invalid, so retry later
   unavailable,
+  // A restore on another phone ended the session, so this phone clears itself
+  moved,
 }
 
 typedef RefreshPoster = Future<http.Response> Function(String refreshToken);
@@ -59,7 +62,11 @@ class SessionRefresher {
     }
 
     // Only 401 authoritatively rejects this session
-    if (res.statusCode == 401) return RefreshOutcome.rejected;
+    if (res.statusCode == 401) {
+      return (ApiError.tryParse(res)?.isSessionMoved ?? false)
+          ? RefreshOutcome.moved
+          : RefreshOutcome.rejected;
+    }
     if (res.statusCode != 200) return RefreshOutcome.unavailable;
 
     try {

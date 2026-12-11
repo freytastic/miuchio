@@ -6,6 +6,7 @@ import 'package:miuchio/domain/account/account_gate.dart';
 import 'package:miuchio/domain/account/sign_in_gate.dart';
 
 import '../../secure_store/mock_secure_key_store.dart';
+import 'memory_session_check.dart';
 
 void main() {
   const userA = '11111111-1111-4111-8111-111111111111';
@@ -25,6 +26,7 @@ void main() {
   });
 
   SignInGate gate({
+    SessionCheckStore? check,
     Uint8List? localIk,
     Uint8List? localLk,
     bool residualVault = false,
@@ -37,8 +39,10 @@ void main() {
         owner: owner,
         readLocalIdentity: () async => (ik: localIk, lk: localLk),
         hasResidualVault: () async => residualVault,
+        readLocalGeneration: () async => 0,
         readServerIdentity: () async =>
-            (state: server, ik: serverIk, lk: serverLk),
+            (state: server, ik: serverIk, lk: serverLk, generation: 0),
+        sessionCheck: check ?? MemorySessionCheck(),
         restorePending: () async => restorePending,
       );
 
@@ -113,6 +117,43 @@ void main() {
       ).resolve(userA);
       expect(outcome, AccountGateOutcome.connectionRequired);
       expect(await owner.read(), isNull);
+    });
+
+    // A stale phone whose generation lookup fails must not slip in
+    test('a new session needs the server before it opens', () async {
+      await owner.bind(userA);
+      final check = MemorySessionCheck();
+      SignInGate phone(ServerIdentityState server, {int generation = 0}) =>
+          SignInGate(
+            owner: owner,
+            readLocalIdentity: () async => (ik: ikA, lk: lkA),
+            readLocalGeneration: () async => 0,
+            hasResidualVault: () async => false,
+            readServerIdentity: () async => (
+              state: server,
+              ik: ikA,
+              lk: lkA,
+              generation: generation,
+            ),
+            restorePending: () async => false,
+            sessionCheck: check,
+          );
+
+      await phone(ServerIdentityState.unavailable).beginSession();
+      expect(await phone(ServerIdentityState.unavailable).resolve(userA),
+          AccountGateOutcome.connectionRequired);
+      expect(check.value, isFalse);
+
+      expect(
+          await phone(ServerIdentityState.published, generation: 1)
+              .resolve(userA),
+          AccountGateOutcome.moved);
+      expect(check.value, isFalse);
+
+      expect(await phone(ServerIdentityState.published).resolve(userA),
+          AccountGateOutcome.proceed);
+      expect(await phone(ServerIdentityState.unavailable).resolve(userA),
+          AccountGateOutcome.proceed);
     });
 
     test('proceeds for the owner without rebinding', () async {

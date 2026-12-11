@@ -12,6 +12,9 @@ import 'package:uuid/uuid.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sodium/sodium_sumo.dart' show SodiumSumo, SodiumSumoInit;
 
+import 'package:miuchio/data/storage/session_check.dart';
+import 'package:miuchio/data/storage/session_moved_marker.dart';
+import 'package:miuchio/ui/backup/moved_screen.dart';
 import 'package:miuchio/data/constants.dart';
 import 'package:miuchio/app/album_wipe.dart';
 import 'package:miuchio/app/app.dart';
@@ -348,6 +351,8 @@ void main() async {
   final signInGate = SignInGate(
     owner: accountOwner,
     readLocalIdentity: () => readLocalIdentity(secureKeyStore),
+    readLocalGeneration: labelMap.keyGeneration,
+    sessionCheck: SessionCheckPrefs(),
     hasResidualVault: residualVaultProbe(secureKeyStore, mediaSealedCache),
     readServerIdentity: serverIdentityReader(prekeyApi),
     restorePending: restoreMarker.exists,
@@ -748,6 +753,7 @@ void main() async {
     ],
     leftovers: () => wipeLeftovers(secureKeyStore),
   );
+  ApiClient.onSessionMoved = () => unawaited(presentAccountMoved());
   final adminHandover = AdminHandoverCoordinator(
     api: authorityApi,
     authority: albumAuthority,
@@ -768,6 +774,8 @@ void main() async {
     restoreHold.run(adminHandover.resume);
     restoreHold.run(realtimeRouter.catchUpAfterReconnect);
   });
+
+  final resumeMoved = await SessionMovedMark.isSet();
 
   // Load before the first frame to avoid a visible layout jump
   final shelfView =
@@ -828,6 +836,7 @@ void main() async {
         mediaCacheManager: mediaCacheManager,
         shelfCovers: shelfCovers,
         resumeDeletion: pendingDeletion == null ? null : accountDeletion,
+        resumeMoved: resumeMoved,
       ),
     ),
   );

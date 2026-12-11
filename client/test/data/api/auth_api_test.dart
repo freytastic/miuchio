@@ -114,9 +114,8 @@ void main() {
 
     // The per address limit and the daily email budget both answer this way
     test('tells a rate limit apart from a refusal', () async {
-      final limited = answering(429, {
-        'error': {'code': 'E_RATE_LIMITED', 'message': 'too many requests'}
-      });
+      final limited = answering(
+          429, {'code': 'E_RATE_LIMITED', 'message': 'too many requests'});
       expect(await limited.requestOtp('a@example.com'), OtpRequest.tooMany);
       expect(
           await answering(400).requestOtp('a@example.com'), OtpRequest.refused);

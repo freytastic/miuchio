@@ -58,6 +58,7 @@ class ApiError implements Exception {
 
   bool get isAuth => code == 'E_AUTH';
   bool get isRateLimited => code == 'E_RATE_LIMITED';
+  bool get isSessionMoved => code == 'E_SESSION_MOVED';
   bool get isValidation => code == 'E_VALIDATION';
   bool get isInternal => code == 'E_INTERNAL';
 

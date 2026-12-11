@@ -21,6 +21,7 @@ import 'package:miuchio/e2ee/identity.dart';
 import 'package:miuchio/ui/providers/app_state.dart';
 import 'package:miuchio/ui/screens/main_shell.dart';
 import 'package:miuchio/ui/backup/keys_lost_screen.dart';
+import 'package:miuchio/ui/backup/moved_screen.dart';
 import 'package:miuchio/ui/backup/welcome_back_screen.dart';
 import 'package:miuchio/ui/backup/backup_setup_screen.dart';
 import 'package:miuchio/ui/theme/warm_tokens.dart';
@@ -209,6 +210,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         return;
       }
 
+      await gate.beginSession();
       await auth.commit(pending, email: _email);
       if (!mounted) return;
 
@@ -229,6 +231,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             _showBelongsToAnother();
           case AccountGateOutcome.connectionRequired:
             _showError('Couldn’t connect. Try again when you’re online.');
+          case AccountGateOutcome.moved:
+            await presentAccountMoved();
           case AccountGateOutcome.proceed:
           case AccountGateOutcome.adoptUnbound:
           case AccountGateOutcome.newAccount:
