@@ -30,6 +30,12 @@ class AppErrorUx {
 // generic message
 AppErrorUx mapApiError(ApiError err) {
   switch (err.code) {
+    case 'E_SESSION_MOVED':
+      return const AppErrorUx(
+        userMessage: 'Your account moved to another phone.',
+        action: ErrorRecovery.abortAndWipe,
+        isTransient: false,
+      );
     case 'E_AUTH':
       return const AppErrorUx(
         userMessage: 'You’ve been signed out. Sign in again.',

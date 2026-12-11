@@ -57,6 +57,12 @@ func Auth(message string) *APIError {
 	return &APIError{Code: "E_AUTH", HTTPStatus: http.StatusUnauthorized, Message: message}
 }
 
+// SessionMoved tells a phone a restore elsewhere ended its session, so it
+// clears itself rather than signing in again over stale keys
+func SessionMoved() *APIError {
+	return &APIError{Code: "E_SESSION_MOVED", HTTPStatus: http.StatusUnauthorized, Message: "account moved to another phone"}
+}
+
 func Forbidden(message string) *APIError {
 	return &APIError{Code: "E_FORBIDDEN", HTTPStatus: http.StatusForbidden, Message: message}
 }

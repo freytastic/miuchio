@@ -1,9 +1,8 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 
 import 'package:miuchio/e2ee/identity_trust.dart';
 import 'package:miuchio/ui/theme/warm_tokens.dart';
+import 'package:miuchio/ui/widgets/reels.dart';
 import 'package:miuchio/ui/widgets/warm_button.dart';
 
 // The out of band comparison. Nothing reassuring is shown until the user has
@@ -33,21 +32,19 @@ class SafetyNumberSheet extends StatefulWidget {
   State<SafetyNumberSheet> createState() => _SafetyNumberSheetState();
 }
 
-// Seconds for the reels: shared spin, then one digit locking after another
-const double _reelBase = 0.35;
-const double _reelStep = 0.025;
-const double _reelSettle = 0.35;
+const _timing = ReelTiming(base: 0.35, step: 0.025);
 
 class _SafetyNumberSheetState extends State<SafetyNumberSheet>
     with SingleTickerProviderStateMixin {
   late final List<String> _groups =
       widget.digits.split(RegExp(r'\s+')).where((g) => g.isNotEmpty).toList();
   late final int _count = _groups.fold(0, (n, g) => n + g.length);
-  late final double _total = _reelBase + _count * _reelStep + _reelSettle;
   late final AnimationController _spin = AnimationController(
     vsync: this,
-    duration: Duration(milliseconds: (_total * 1000).round()),
+    duration: Duration(milliseconds: (_timing.total(_count) * 1000).round()),
   );
+  final _ink = ReelGlyphs(_Reels.style(Warm.ink));
+  final _settled = ReelGlyphs(_Reels.style(Warm.inkSoft));
   bool _why = false;
 
   @override
@@ -65,6 +62,8 @@ class _SafetyNumberSheetState extends State<SafetyNumberSheet>
   @override
   void dispose() {
     _spin.dispose();
+    _ink.dispose();
+    _settled.dispose();
     super.dispose();
   }
 
@@ -166,9 +165,9 @@ class _SafetyNumberSheetState extends State<SafetyNumberSheet>
               excludeSemantics: true,
               child: _Reels(
                 groups: _groups,
+                count: _count,
                 spin: _spin,
-                total: _total,
-                settled: verified,
+                glyphs: verified ? _settled : _ink,
               ),
             ),
             const SizedBox(height: 18),
@@ -237,115 +236,49 @@ class _SafetyNumberSheetState extends State<SafetyNumberSheet>
 // Each digit spins on its own reel and always lands back on itself
 class _Reels extends StatelessWidget {
   final List<String> groups;
+  final int count;
   final Animation<double> spin;
-  // Seconds the whole spin takes
-  final double total;
-  final bool settled;
+  final ReelGlyphs glyphs;
 
   const _Reels({
     required this.groups,
+    required this.count,
     required this.spin,
-    required this.total,
-    required this.settled,
+    required this.glyphs,
   });
 
-  static const double _cell = 13.5;
-  static const double _line = 27;
+  static const Size _cell = Size(13.5, 27);
+
+  static TextStyle style(Color color) => TextStyle(
+        fontFamily: 'monospace',
+        fontSize: 19,
+        height: _cell.height / 19,
+        fontWeight: FontWeight.w600,
+        color: color,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      );
 
   @override
   Widget build(BuildContext context) {
-    final style = TextStyle(
-      fontFamily: 'monospace',
-      fontSize: 19,
-      height: _line / 19,
-      fontWeight: FontWeight.w600,
-      color: settled ? Warm.inkSoft : Warm.ink,
-      fontFeatures: const [FontFeature.tabularFigures()],
-    );
-    var index = 0;
-    final cells = <Widget>[];
-    for (final g in groups) {
-      final reels = <Widget>[];
-      for (final ch in g.split('')) {
-        final stop = (_reelBase + index * _reelStep + _reelSettle) / total;
-        reels.add(_Reel(
-          digit: ch,
-          seed: index,
-          stop: stop.clamp(0.05, 1.0),
-          spin: spin,
-          style: style,
-        ));
-        index++;
-      }
-      cells.add(Row(mainAxisSize: MainAxisSize.min, children: reels));
-    }
-    return Wrap(
-      alignment: WrapAlignment.center,
-      spacing: 22,
-      runSpacing: 8,
-      children: cells,
-    );
-  }
-}
-
-class _Reel extends StatelessWidget {
-  final String digit;
-  final int seed;
-  // Fraction of the whole spin at which this reel locks
-  final double stop;
-  final Animation<double> spin;
-  final TextStyle style;
-
-  const _Reel({
-    required this.digit,
-    required this.seed,
-    required this.stop,
-    required this.spin,
-    required this.style,
-  });
-
-  static const _rate = 22;
-
-  @override
-  Widget build(BuildContext context) {
-    final rnd = math.Random(seed * 7919 + digit.codeUnitAt(0));
-    final spins = math.max(6, (stop * _rate * 1.6).round());
-    final strip = [
-      digit,
-      for (var i = 0; i < spins; i++) '${rnd.nextInt(10)}',
-      digit,
-    ];
-    const cell = _Reels._cell;
-    const line = _Reels._line;
-    return SizedBox(
-      width: cell,
-      height: line,
-      child: ClipRect(
-        child: AnimatedBuilder(
-          animation: spin,
-          builder: (_, __) {
-            final t = (spin.value / stop).clamp(0.0, 1.0);
-            if (t >= 1) return Center(child: Text(digit, style: style));
-            final y =
-                -(strip.length - 1) * line * Curves.easeOutCubic.transform(t);
-            return OverflowBox(
-              alignment: Alignment.topCenter,
-              maxHeight: double.infinity,
-              child: Transform.translate(
-                offset: Offset(0, y),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    for (final d in strip)
-                      SizedBox(
-                          height: line,
-                          child: Center(child: Text(d, style: style))),
-                  ],
-                ),
-              ),
-            );
-          },
-        ),
+    var offset = 0;
+    return RepaintBoundary(
+      child: Wrap(
+        alignment: WrapAlignment.center,
+        spacing: 22,
+        runSpacing: 8,
+        children: [
+          for (final g in groups)
+            Reels(
+              text: g,
+              spin: spin,
+              glyphs: glyphs,
+              cell: _cell,
+              alphabet: '0123456789',
+              offset: (offset += g.length) - g.length,
+              count: count,
+              timing: _timing,
+            ),
+        ],
       ),
     );
   }

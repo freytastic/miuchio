@@ -16,7 +16,7 @@ type BackupStore interface {
 	Exists(ctx context.Context, userID uuid.UUID) (bool, error)
 	Put(ctx context.Context, userID, sessionID uuid.UUID, expected int64, blob []byte) (int64, error)
 	Delete(ctx context.Context, userID, sessionID uuid.UUID, expected int64) error
-	ConfirmRestored(ctx context.Context, userID, sessionID uuid.UUID, version int64) error
+	ConfirmRestored(ctx context.Context, userID, sessionID uuid.UUID, version int64) (int64, error)
 }
 
 type SocketCloser interface {
@@ -74,16 +74,17 @@ func (s *BackupService) Delete(ctx context.Context, userID, sessionID uuid.UUID,
 
 // Restored signs out every other phone of the account once the new phone
 // holds the live backup
-func (s *BackupService) Restored(ctx context.Context, userID, sessionID uuid.UUID, version int64) error {
+func (s *BackupService) Restored(ctx context.Context, userID, sessionID uuid.UUID, version int64) (int64, error) {
 	if version <= 0 {
-		return apierr.Validation("version is required")
+		return 0, apierr.Validation("version is required")
 	}
-	if err := s.store.ConfirmRestored(ctx, userID, sessionID, version); err != nil {
-		return backupError(err, "failed to confirm restore")
+	generation, err := s.store.ConfirmRestored(ctx, userID, sessionID, version)
+	if err != nil {
+		return 0, backupError(err, "failed to confirm restore")
 	}
 	// Sockets outlive their session, so the old phone is closed explicitly
 	s.sockets.Disconnect(userID)
-	return nil
+	return generation, nil
 }
 
 func backupError(err error, msg string) error {

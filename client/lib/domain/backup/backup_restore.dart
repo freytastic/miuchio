@@ -28,8 +28,9 @@ class RestoreFailed implements Exception {
 
 abstract class RestoreRemote {
   Future<({int version, Uint8List blob})?> fetch();
-  // Signs out every other phone. Throws BackupConflict if the version moved
-  Future<void> restored({required int version});
+  // Signs out every other phone and returns the account's new key
+  // generation. Throws BackupConflict if the version moved
+  Future<int> restored({required int version});
 }
 
 // Present from the first deletion until restored keys are ready to use or a
@@ -47,6 +48,9 @@ abstract class RestoreTarget {
   Future<void> cleanup();
   Future<void> install(BackupBundle bundle, RecoveryCode code,
       {required String userId});
+  // Marks the installed keys as the current generation, so the gate refuses
+  // older copies on other phones but not these
+  Future<void> adoptGeneration(int generation);
   // Reloads every store in place, since other services hold them
   Future<void> reload();
 }
@@ -115,8 +119,10 @@ class BackupRestorer {
           await _marker.save();
           await _target.cleanup();
           await _target.install(bundle, code, userId: userId);
+          final int generation;
           try {
-            await _offline(() => _remote.restored(version: file.version));
+            generation =
+                await _offline(() => _remote.restored(version: file.version));
           } on BackupConflict {
             // Changed after the download, so start again from a fresh copy
             await _target.cleanup();
@@ -125,6 +131,9 @@ class BackupRestorer {
             }
             continue;
           }
+          // Before the marker goes, or a crash here would leave this phone
+          // looking like the one that moved
+          await _target.adoptGeneration(generation);
           await _target.reload();
           await _writer.adoptRestored(file.version);
           await _marker.clear();

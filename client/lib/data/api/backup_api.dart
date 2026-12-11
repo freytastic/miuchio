@@ -41,8 +41,12 @@ class HttpBackupApi implements BackupRemote, RestoreRemote {
       .delete('/users/me/backup', body: {'expected_version': expectedVersion}));
 
   @override
-  Future<void> restored({required int version}) => _guard(() =>
-      _client.post('/users/me/backup/restored', body: {'version': version}));
+  Future<int> restored({required int version}) => _guard(() async {
+        final resp = await _client
+            .post('/users/me/backup/restored', body: {'version': version});
+        final body = jsonDecode(resp.body) as Map<String, dynamic>;
+        return (body['key_generation'] as num).toInt();
+      });
 
   Future<T> _guard<T>(Future<T> Function() call) async {
     try {

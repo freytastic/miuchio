@@ -17,6 +17,9 @@ class ApiClient {
   // Turns a missed album deletion into durable local cleanup
   static void Function(String albumId)? onNotMember;
 
+  // A restore on another phone took this account, so the phone clears itself
+  static void Function()? onSessionMoved;
+
   static final RegExp _albumIdRe = RegExp(r'/albums/([0-9a-fA-F-]{36})');
 
   // Prevents the old service graph from reaching the server after a wipe
@@ -57,6 +60,10 @@ class ApiClient {
     return outcome;
   }
 
+  static bool _isMoved(http.Response response) =>
+      response.statusCode == 401 &&
+      (ApiError.tryParse(response)?.isSessionMoved ?? false);
+
   Future<http.Response> _sendWithRetry(String method, String path,
       String traceId, Future<http.Response> Function() requestAction) async {
     if (_terminated) throw StateError('api client terminated');
@@ -68,7 +75,7 @@ class ApiClient {
       var response = await requestAction();
 
       var refreshed = false;
-      if (response.statusCode == 401) {
+      if (response.statusCode == 401 && !_isMoved(response)) {
         final outcome = await _handleRefresh();
         if (outcome == RefreshOutcome.renewed) {
           refreshed = true;
@@ -76,8 +83,19 @@ class ApiClient {
         } else if (outcome == RefreshOutcome.rejected) {
           // Clear credentials only when the server rejects the session
           await _storage.deleteAuth();
+        } else if (outcome == RefreshOutcome.moved) {
+          onSessionMoved?.call();
+          // The plain 401 would send the user to sign in over the move
+          throw const ApiError(
+            code: 'E_SESSION_MOVED',
+            message: 'account moved to another phone',
+            httpStatus: 401,
+          );
         }
       }
+      // A restore can land before the refresh or between it and the retry,
+      // and no refresh brings it back. The wipe owns the credentials
+      if (_isMoved(response)) onSessionMoved?.call();
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
         span.end(fields: {

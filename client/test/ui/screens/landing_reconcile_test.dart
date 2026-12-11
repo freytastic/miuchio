@@ -7,6 +7,7 @@ import 'package:miuchio/domain/account/sign_in_gate.dart';
 import 'package:miuchio/ui/screens/landing_screen.dart';
 
 import '../../secure_store/mock_secure_key_store.dart';
+import '../../domain/account/memory_session_check.dart';
 
 void main() {
   const userA = '11111111-1111-4111-8111-111111111111';
@@ -23,6 +24,7 @@ void main() {
   });
 
   SignInGate gate({
+    SessionCheckStore? check,
     Uint8List? localIk,
     Uint8List? localLk,
     bool residual = false,
@@ -38,8 +40,10 @@ void main() {
           return (ik: localIk, lk: localLk);
         },
         hasResidualVault: () async => residual,
+        readLocalGeneration: () async => 0,
         readServerIdentity: () async =>
-            (state: server, ik: serverIk, lk: serverLk),
+            (state: server, ik: serverIk, lk: serverLk, generation: 0),
+        sessionCheck: check ?? MemorySessionCheck(),
         restorePending: () async => false,
       );
 

@@ -52,6 +52,8 @@ var (
 	ErrTooManyRequests  = errors.New("too many requests, please try again later")
 	// ErrSessionInvalid marks failures that may invalidate client credentials
 	ErrSessionInvalid = errors.New("invalid or expired session")
+	// ErrSessionMoved marks a session a restore on another phone ended
+	ErrSessionMoved = errors.New("session moved to another phone")
 )
 
 // OTPStore keys are the hex email HMAC and values are code HMACs, never plaintext
@@ -318,6 +320,9 @@ func (s *AuthService) createWithMiuchioID(ctx context.Context, user *model.User)
 // RefreshSession extends in place so a lost response can be retried safely
 func (s *AuthService) RefreshSession(ctx context.Context, refreshToken string) (string, string, time.Time, error) {
 	session, err := s.SessionRepo.GetByToken(ctx, refreshToken)
+	if errors.Is(err, repository.ErrSessionMoved) {
+		return "", "", time.Time{}, ErrSessionMoved
+	}
 	if errors.Is(err, repository.ErrSessionNotFound) {
 		return "", "", time.Time{}, ErrSessionInvalid
 	}
@@ -333,6 +338,9 @@ func (s *AuthService) RefreshSession(ctx context.Context, refreshToken string) (
 
 	newExpiresAt := time.Now().Add(sessionTTL)
 	if err := s.SessionRepo.ExtendByToken(ctx, refreshToken, newExpiresAt); err != nil {
+		if errors.Is(err, repository.ErrSessionMoved) {
+			return "", "", time.Time{}, ErrSessionMoved
+		}
 		if errors.Is(err, repository.ErrSessionNotFound) {
 			return "", "", time.Time{}, ErrSessionInvalid
 		}

@@ -134,6 +134,10 @@ func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 	newToken, newRefreshToken, expiresAt, err := h.AuthService.RefreshSession(r.Context(), payload.RefreshToken)
 	if err != nil {
 		// Return 401 only when the client should discard credentials
+		if errors.Is(err, service.ErrSessionMoved) {
+			apierr.Write(w, r, apierr.SessionMoved())
+			return
+		}
 		if errors.Is(err, service.ErrSessionInvalid) {
 			apierr.Write(w, r, apierr.Auth("invalid or expired refresh token").WithCause(err))
 			return

@@ -34,13 +34,14 @@ class _Remote implements RestoreRemote {
   }
 
   @override
-  Future<void> restored({required int version}) async {
+  Future<int> restored({required int version}) async {
     if (conflicts > 0) {
       conflicts--;
       throw const BackupConflict();
     }
     if (confirmError case final e?) throw e;
     confirmed.add(version);
+    return confirmed.length;
   }
 }
 
@@ -62,6 +63,9 @@ class _Phone implements RestoreTarget, RestoreMarker {
   Future<void> install(BackupBundle bundle, RecoveryCode code,
           {required String userId}) async =>
       _step('install');
+  @override
+  Future<void> adoptGeneration(int generation) async =>
+      _step('generation $generation');
   @override
   Future<void> reload() async => _step('reload');
   @override
@@ -111,6 +115,7 @@ void main() {
       state: ServerIdentityState.published,
       ik: (await KeyHandleAdapter.toEd25519(ik)).publicKey,
       lk: (await KeyHandleAdapter.toX25519(lk)).publicKey,
+      generation: 0,
     );
   });
 
@@ -158,13 +163,19 @@ void main() {
         (
           state: ServerIdentityState.published,
           ik: Csprng.bytes(32),
-          lk: server.lk
+          lk: server.lk,
+          generation: 0,
         ),
         RestoreProblem.keysDoNotMatch
       ),
       (
         code.display,
-        (state: ServerIdentityState.unavailable, ik: null, lk: null),
+        (
+          state: ServerIdentityState.unavailable,
+          ik: null,
+          lk: null,
+          generation: 0,
+        ),
         RestoreProblem.offline
       ),
     ]) {
@@ -184,7 +195,8 @@ void main() {
     await r.restore(userId: _userId, typed: code.display.toLowerCase());
 
     expect(log, [
-      'hold', 'mark', 'cleanup', 'install', 'reload', 'unmark', 'release', //
+      'hold', 'mark', 'cleanup', 'install', 'generation 1', 'reload', //
+      'unmark', 'release',
     ]);
     expect(remote.confirmed, [5]);
     expect(local.stored, 5);
@@ -201,14 +213,14 @@ void main() {
 
     expect(log, [
       'hold', 'mark', 'cleanup', 'install', 'cleanup', //
-      'hold', 'mark', 'cleanup', 'install', 'reload', 'unmark', 'release',
+      'hold', 'mark', 'cleanup', 'install', 'generation 1', 'reload', //
+      'unmark', 'release',
     ]);
     expect(remote.confirmed, [6]);
   });
 
-  test('a failure after deleting starts cleans up before releasing',
-      () async {
-    for (final step in ['mark', 'install', 'reload']) {
+  test('a failure after deleting starts cleans up before releasing', () async {
+    for (final step in ['mark', 'install', 'generation 1', 'reload']) {
       final log = <String>[];
       final phone = _Phone(log, failAt: step);
       final (r, _) = await restorer(_Remote({5: await sealed()}), phone);

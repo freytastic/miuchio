@@ -34,8 +34,8 @@ func (s *stubBackupStore) Put(context.Context, uuid.UUID, uuid.UUID, int64, []by
 
 func (s *stubBackupStore) Delete(context.Context, uuid.UUID, uuid.UUID, int64) error { return s.err }
 
-func (s *stubBackupStore) ConfirmRestored(context.Context, uuid.UUID, uuid.UUID, int64) error {
-	return s.err
+func (s *stubBackupStore) ConfirmRestored(context.Context, uuid.UUID, uuid.UUID, int64) (int64, error) {
+	return 1, s.err
 }
 
 type nopSockets struct{}

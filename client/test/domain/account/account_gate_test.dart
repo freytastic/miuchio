@@ -21,14 +21,24 @@ void main() {
     ServerIdentityState server = ServerIdentityState.unpublished,
     Uint8List? serverIk,
     Uint8List? serverLk,
+    int localGeneration = 0,
+    int serverGeneration = 0,
+    bool sessionChecked = true,
   }) =>
       AccountGate.classify(
         boundOwner: owner,
         authenticatedUserId: authenticated,
         localIk: localIk,
         localLk: localLk,
+        localGeneration: localGeneration,
         hasResidualVault: residualVault,
-        server: (state: server, ik: serverIk, lk: serverLk),
+        server: (
+          state: server,
+          ik: serverIk,
+          lk: serverLk,
+          generation: serverGeneration,
+        ),
+        sessionChecked: sessionChecked,
       );
 
   group('a vault bound to someone else', () {
@@ -218,6 +228,20 @@ void main() {
       );
     });
 
+    // The keys may be ones a restore replaced, and only the server can tell
+    test('a session the server never checked does not open offline', () {
+      expect(
+        classify(
+          owner: userA,
+          localIk: ikA,
+          localLk: lkA,
+          server: ServerIdentityState.unavailable,
+          sessionChecked: false,
+        ),
+        AccountGateOutcome.connectionRequired,
+      );
+    });
+
     test('resumes publishing keys an interrupted bootstrap left behind', () {
       expect(
         classify(owner: userA, localIk: ikA, localLk: lkA),
@@ -270,6 +294,37 @@ void main() {
           AccountGate.admitsShelf(AccountGateOutcome.unclaimedVault), isFalse);
       expect(AccountGate.admitsShelf(AccountGateOutcome.connectionRequired),
           isFalse);
+    });
+  });
+
+  group('keys a restore on another phone took over', () {
+    AccountGateOutcome stale({String? owner, int local = 0, int server = 1}) =>
+        classify(
+          owner: owner,
+          localIk: ikA,
+          localLk: lkA,
+          server: ServerIdentityState.published,
+          serverIk: ikA,
+          serverLk: lkA,
+          localGeneration: local,
+          serverGeneration: server,
+        );
+
+    test('are refused even though they match', () {
+      expect(stale(owner: userA), AccountGateOutcome.moved);
+      expect(stale(), AccountGateOutcome.moved);
+      expect(
+          stale(owner: userA, local: 1, server: 3), AccountGateOutcome.moved);
+    });
+
+    test('are not refused on the phone that restored them', () {
+      expect(stale(owner: userA, local: 1), AccountGateOutcome.proceed);
+      expect(stale(local: 2, server: 2), AccountGateOutcome.adoptUnbound);
+    });
+
+    test('never reach the shelf or keep the session', () {
+      expect(AccountGate.admitsShelf(AccountGateOutcome.moved), isFalse);
+      expect(AccountGate.retainsSession(AccountGateOutcome.moved), isFalse);
     });
   });
 

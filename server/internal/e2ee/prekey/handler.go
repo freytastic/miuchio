@@ -113,6 +113,8 @@ func (h *Handler) GetOwnKeys(w http.ResponseWriter, r *http.Request) {
 		"ik_pub":  base64.StdEncoding.EncodeToString(id.IKPub),
 		"lk_pub":  base64.StdEncoding.EncodeToString(id.LKPub),
 		"spk_pub": base64.StdEncoding.EncodeToString(id.SPKPub),
+		// Lets the phone tell whether a restore elsewhere replaced its keys
+		"key_generation": id.KeyGeneration,
 	}
 	if id.SPKTs != nil {
 		out["spk_ts"] = *id.SPKTs
