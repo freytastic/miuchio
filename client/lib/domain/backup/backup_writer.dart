@@ -5,6 +5,8 @@ import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart' as cg;
 import 'package:miuchio/crypto/uuid_bytes.dart';
+import 'package:miuchio/diagnostics/debug_log.dart';
+import 'package:miuchio/diagnostics/trace.dart';
 import 'package:miuchio/e2ee/backup_bundle.dart';
 import 'package:miuchio/e2ee/backup_crypto.dart';
 import 'package:miuchio/e2ee/backup_mutations.dart';
@@ -394,9 +396,11 @@ class BackupWriter {
     _timer?.cancel();
     Uint8List? plaintext;
     final userId = _account!;
+    var stage = 'read';
     // Nothing persists or reschedules once a stop has begun
     try {
       final snap = await _mutations.snapshot(() => _read(userId));
+      stage = 'seal';
       try {
         plaintext = snap.value.encode();
       } finally {
@@ -416,6 +420,7 @@ class BackupWriter {
         }
       });
       if (_stopped) return;
+      stage = 'send';
       final version = await _send(blob);
       if (_stopped) return;
       _version = version;
@@ -436,7 +441,9 @@ class BackupWriter {
     } on BackupTooLarge {
       if (!_stopped) await _setAttention(BackupAttention.tooLarge);
       rethrow;
-    } catch (_) {
+    } catch (e) {
+      DebugLog.record(DebugEvent.backupFailed,
+          stage: stage, reason: Trace.reasonOf(e), attempt: _failures + 1);
       if (!_stopped) {
         _failures++;
         if (_failures >= _retryDelays.length) {
