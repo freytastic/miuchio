@@ -23,6 +23,8 @@ class TooManyAttemptsException implements Exception {
   const TooManyAttemptsException();
 }
 
+enum OtpRequest { sent, tooMany, refused }
+
 // Verified credentials held in memory until the vault owner check passes
 class PendingSession {
   final String userId;
@@ -47,18 +49,17 @@ class AuthService {
       : _client = client ?? http.Client(),
         _installId = installId ?? install.installId;
 
-  Future<bool> requestOtp(String email) async {
-    try {
-      final url = Uri.parse('${AppConstants.baseURL}/auth/otp/request');
-      final response = await http.post(
-        url,
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({'email': email}),
-      );
-      return response.statusCode == 200;
-    } catch (_) {
-      return false;
-    }
+  // A failed connection throws, so it is never mistaken for a refusal
+  Future<OtpRequest> requestOtp(String email) async {
+    final response = await _client.post(
+      Uri.parse('${AppConstants.baseURL}/auth/otp/request'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'email': email}),
+    );
+    if (response.statusCode == 200) return OtpRequest.sent;
+    final limited = response.statusCode == 429 ||
+        (ApiError.tryParse(response)?.isRateLimited ?? false);
+    return limited ? OtpRequest.tooMany : OtpRequest.refused;
   }
 
   // Returns verified credentials without persisting them

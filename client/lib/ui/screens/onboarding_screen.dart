@@ -15,14 +15,14 @@ import 'package:miuchio/domain/account/sign_in_gate.dart';
 import 'package:miuchio/domain/backup/backup_writer.dart';
 import 'package:miuchio/ui/screens/account_conflict_screens.dart';
 import 'package:miuchio/ui/screens/erase_installation_flow.dart';
-import 'package:miuchio/ui/screens/start_deletion_flow.dart';
 import 'package:miuchio/data/api/realtime_service.dart';
 import 'package:miuchio/data/api/user_api.dart';
 import 'package:miuchio/e2ee/identity.dart';
 import 'package:miuchio/ui/providers/app_state.dart';
 import 'package:miuchio/ui/screens/main_shell.dart';
-import 'package:miuchio/ui/screens/restore_screen.dart';
-import 'package:miuchio/ui/settings/backup_setup_screen.dart';
+import 'package:miuchio/ui/backup/keys_lost_screen.dart';
+import 'package:miuchio/ui/backup/welcome_back_screen.dart';
+import 'package:miuchio/ui/backup/backup_setup_screen.dart';
 import 'package:miuchio/ui/theme/warm_tokens.dart';
 import 'package:miuchio/ui/widgets/caret_blink.dart';
 import 'package:miuchio/ui/widgets/external_link.dart';
@@ -162,9 +162,11 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     try {
       final sent = await AuthService().requestOtp(_email);
       if (!mounted) return;
-      if (!sent) {
+      if (sent != OtpRequest.sent) {
         setState(() => _busy = false);
-        _showError('We could not send a code to that address.');
+        _showError(sent == OtpRequest.tooMany
+            ? 'Too many codes sent. Try again in a few minutes.'
+            : 'We could not send a code to that address.');
         return;
       }
       setState(() {
@@ -251,7 +253,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       unawaited(context.read<RealtimeService>().connect());
 
       final messenger = ScaffoldMessenger.of(context);
-      final navigator = Navigator.of(context);
       FocusManager.instance.primaryFocus?.unfocus();
       setState(() {
         _phase = _Phase.done;
@@ -259,11 +260,12 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       });
       await Future<void>.delayed(const Duration(milliseconds: 1150));
       if (!mounted) return;
-      _goHome();
+      // A new account sees backup before an empty shelf
+      _goTo(outcome == AccountGateOutcome.newAccount
+          ? const BackupSetupScreen(firstRun: true)
+          : const MainShell());
       // Keep keystore work off the sign in transition
-      unawaited(_bootstrapInBackground(identity, messenger,
-          suggestBackup:
-              outcome == AccountGateOutcome.newAccount ? navigator : null));
+      unawaited(_bootstrapInBackground(identity, messenger));
     } on AccountDeletingException {
       if (!mounted) return;
       _otpCtrl.clear();
@@ -286,10 +288,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     }
   }
 
-  // A new account is offered backup once its keys exist
   Future<void> _bootstrapInBackground(
-      IdentityService identity, ScaffoldMessengerState messenger,
-      {NavigatorState? suggestBackup}) async {
+      IdentityService identity, ScaffoldMessengerState messenger) async {
     try {
       await identity.bootstrap();
     } on BootstrapAccountConflictException {
@@ -307,8 +307,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       ));
       return;
     }
-    unawaited(suggestBackup?.push(
-        MaterialPageRoute<void>(builder: (_) => const BackupSetupScreen())));
     try {
       await identity.replenishOpks(
         target: kTargetOpkPool,
@@ -317,11 +315,11 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     } catch (_) {}
   }
 
-  void _goHome() {
+  void _goTo(Widget page) {
     Navigator.of(context).pushAndRemoveUntil(
       PageRouteBuilder(
         transitionDuration: const Duration(milliseconds: 420),
-        pageBuilder: (_, __, ___) => const MainShell(),
+        pageBuilder: (_, __, ___) => page,
         transitionsBuilder: (_, a, __, child) => FadeTransition(
           opacity: CurvedAnimation(parent: a, curve: Curves.easeOutQuad),
           child: child,
@@ -352,22 +350,20 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     final me = await UserService().getMe();
     if (!mounted) return;
     final hasBackup = me?['has_backup'] == true;
+    final here = ModalRoute.of(context);
+    void back(BuildContext _) {
+      Navigator.of(context).popUntil((r) => r == here);
+      _otpCtrl.clear();
+      setState(() {
+        _phase = _Phase.email;
+        _busy = false;
+      });
+    }
+
     unawaited(Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => AccountKeysLostScreen(
-        onDismiss: (_) {
-          Navigator.of(context).pop();
-          _otpCtrl.clear();
-          setState(() {
-            _phase = _Phase.email;
-            _busy = false;
-          });
-        },
-        onDeleteAndStartOver: startDeletionFlow,
-        onRestore: hasBackup
-            ? (ctx) => Navigator.of(ctx).push(MaterialPageRoute<void>(
-                builder: (_) => RestoreScreen(userId: userId)))
-            : null,
-      ),
+      builder: (_) => hasBackup
+          ? WelcomeBackScreen(userId: userId, onOldPhone: back)
+          : KeysLostScreen(onSignIn: back),
     )));
   }
 

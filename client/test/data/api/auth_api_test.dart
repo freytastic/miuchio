@@ -100,4 +100,34 @@ void main() {
     expect(() => auth.verifyOtp('a@example.com', '000000'),
         throwsA(isA<TooManyAttemptsException>()));
   });
+
+  group('requestOtp', () {
+    AuthService answering(int status, [Map<String, dynamic>? body]) =>
+        AuthService(
+          client: MockClient(
+              (_) async => http.Response(jsonEncode(body ?? {}), status)),
+        );
+
+    test('reports a sent code', () async {
+      expect(await answering(200).requestOtp('a@example.com'), OtpRequest.sent);
+    });
+
+    // The per address limit and the daily email budget both answer this way
+    test('tells a rate limit apart from a refusal', () async {
+      final limited = answering(429, {
+        'error': {'code': 'E_RATE_LIMITED', 'message': 'too many requests'}
+      });
+      expect(await limited.requestOtp('a@example.com'), OtpRequest.tooMany);
+      expect(
+          await answering(400).requestOtp('a@example.com'), OtpRequest.refused);
+    });
+
+    test('lets a failed connection throw', () async {
+      final auth = AuthService(
+        client: MockClient((_) async => throw http.ClientException('down')),
+      );
+      expect(() => auth.requestOtp('a@example.com'),
+          throwsA(isA<http.ClientException>()));
+    });
+  });
 }

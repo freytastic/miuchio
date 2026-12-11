@@ -291,6 +291,18 @@ abstract class Warm {
   static TextStyle get sheetRow => _t(16, 540);
   static TextStyle get footMark => _t(12, 480, color: inkFaint);
 
+  // Backup
+  static const Color codeChip = Color(0x0A1C1917);
+  static TextStyle get codeBrand =>
+      _t(10.5, 650, letterSpacing: 0.95, color: inkSoft);
+  static TextStyle get codeNumber => _t(9.5, 600,
+      color: inkFaint, features: const [FontFeature.tabularFigures()]);
+  static TextStyle get codeGroup => _t(15, 600,
+      height: 20 / 15, features: const [FontFeature.tabularFigures()]);
+  static TextStyle get codeInput => _t(17, 620,
+      height: 22 / 17, features: const [FontFeature.tabularFigures()]);
+  static TextStyle get welcomeTitle => _t(34, 640, letterSpacing: -1.1);
+
   static TextStyle get textAction => _t(14.5, 540, color: inkSoft);
   static TextStyle get fieldText => _t(17, 460, letterSpacing: -0.17);
   static TextStyle get fieldLabel => _t(17, 420, color: inkSoft);
