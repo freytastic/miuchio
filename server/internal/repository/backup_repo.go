@@ -91,8 +91,10 @@ func (r *BackupRepository) Delete(ctx context.Context, userID, sessionID uuid.UU
 
 // ConfirmRestored ends every other session only while the backup the new phone
 // restored is still the live one
-func (r *BackupRepository) ConfirmRestored(ctx context.Context, userID, sessionID uuid.UUID, version int64) error {
-	return r.locked(ctx, userID, sessionID, func(tx pgx.Tx) error {
+// returns the account's new key generation, which the restoring phone keeps with its keys
+func (r *BackupRepository) ConfirmRestored(ctx context.Context, userID, sessionID uuid.UUID, version int64) (int64, error) {
+	var generation int64
+	err := r.locked(ctx, userID, sessionID, func(tx pgx.Tx) error {
 		var live bool
 		err := tx.QueryRow(ctx,
 			`SELECT TRUE FROM user_backups WHERE user_id = $1 AND version = $2 AND blob IS NOT NULL`,
@@ -100,10 +102,31 @@ func (r *BackupRepository) ConfirmRestored(ctx context.Context, userID, sessionI
 		if err != nil {
 			return err
 		}
+		// The ended sessions are remembered, so those phones learn the account
+		// moved and clear themselves
+		if _, err = tx.Exec(ctx,
+			`DELETE FROM moved_sessions WHERE user_id = $1 AND expires_at <= now()`,
+			userID); err != nil {
+			return err
+		}
 		_, err = tx.Exec(ctx,
-			`DELETE FROM sessions WHERE user_id = $1 AND id <> $2`, userID, sessionID)
-		return err
+			`WITH ended AS (
+			   DELETE FROM sessions WHERE user_id = $1 AND id <> $2
+			   RETURNING token_hash, expires_at)
+			 INSERT INTO moved_sessions (token_hash, user_id, expires_at)
+			 SELECT token_hash, $1, expires_at FROM ended
+			 ON CONFLICT (token_hash) DO NOTHING`,
+			userID, sessionID)
+		if err != nil {
+			return err
+		}
+		// Phones still holding the old generation are refused at sign in, even
+		// after their moved session has expired
+		return tx.QueryRow(ctx,
+			`UPDATE users SET key_generation = key_generation + 1 WHERE id = $1
+			 RETURNING key_generation`, userID).Scan(&generation)
 	})
+	return generation, err
 }
 
 // locked runs fn under one lock per account shared by every backup write and

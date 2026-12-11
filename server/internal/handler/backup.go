@@ -109,11 +109,13 @@ func (h *BackupHandler) Restored(w http.ResponseWriter, r *http.Request) {
 	if !decodeBackupBody(w, r, backupMetaLimit, &req) {
 		return
 	}
-	if err := h.svc.Restored(r.Context(), userID, sessionID, req.Version); err != nil {
+	generation, err := h.svc.Restored(r.Context(), userID, sessionID, req.Version)
+	if err != nil {
 		apierr.Write(w, r, err)
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]int64{"key_generation": generation})
 }
 
 // Writes and restores are checked against the caller's own session

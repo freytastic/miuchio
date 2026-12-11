@@ -30,15 +30,17 @@ type Identity struct {
 	SPKPub []byte
 	SPKSig []byte
 	SPKTs  *int64
+	// Restores so far, see users.key_generation
+	KeyGeneration int64
 }
 
 // IdentityByID returns ErrUserNotFound from the users table
 func (r *Repo) IdentityByID(ctx context.Context, userID uuid.UUID) (*Identity, error) {
 	var id Identity
 	err := r.db.QueryRow(ctx,
-		`SELECT ik_pub, lk_pub, spk_pub, spk_sig, spk_ts FROM users WHERE id = $1`,
+		`SELECT ik_pub, lk_pub, spk_pub, spk_sig, spk_ts, key_generation FROM users WHERE id = $1`,
 		userID,
-	).Scan(&id.IKPub, &id.LKPub, &id.SPKPub, &id.SPKSig, &id.SPKTs)
+	).Scan(&id.IKPub, &id.LKPub, &id.SPKPub, &id.SPKSig, &id.SPKTs, &id.KeyGeneration)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, repository.ErrUserNotFound
 	}

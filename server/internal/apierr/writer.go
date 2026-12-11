@@ -45,7 +45,7 @@ func logEnvelope(ctx context.Context, ae *APIError) {
 	switch ae.Code {
 	case "E_INTERNAL":
 		level = slog.LevelError
-	case "E_VALIDATION", "E_AUTH":
+	case "E_VALIDATION", "E_AUTH", "E_SESSION_MOVED":
 		level = slog.LevelInfo
 	default:
 		level = slog.LevelWarn

@@ -17,6 +17,8 @@ var allowedUserFKTables = map[string]bool{
 	"account_deletions": true,
 	// One opaque key backup per account, no album reference
 	"user_backups": true,
+	// Sessions a restore ended, no album reference
+	"moved_sessions": true,
 }
 
 func TestMigrationsRespectUserFKAllowlist(t *testing.T) {

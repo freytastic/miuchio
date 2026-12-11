@@ -209,7 +209,7 @@ func TestBackupRepository_RestoreWaitingOnWriteConflicts(t *testing.T) {
 			`UPDATE user_backups SET version = version + 1 WHERE user_id = $1`, e.userID); err != nil {
 			t.Fatalf("write: %v", err)
 		}
-	}, func() error { return e.repo.ConfirmRestored(ctx, e.userID, newPhone, v) })
+	}, func() error { _, err := e.repo.ConfirmRestored(ctx, e.userID, newPhone, v); return err })
 	if err := errs[0]; !errors.Is(err, repository.ErrBackupConflict) {
 		t.Fatalf("restore after a write = %v, want ErrBackupConflict", err)
 	}
@@ -217,11 +217,11 @@ func TestBackupRepository_RestoreWaitingOnWriteConflicts(t *testing.T) {
 		t.Fatalf("a refused restore must sign nobody out: %v", err)
 	}
 
-	if err := e.repo.ConfirmRestored(ctx, e.userID, newPhone, v+1); err != nil {
+	if _, err := e.repo.ConfirmRestored(ctx, e.userID, newPhone, v+1); err != nil {
 		t.Fatalf("confirm: %v", err)
 	}
-	if _, err := e.sessions.GetByToken(ctx, "old-phone"); !errors.Is(err, repository.ErrSessionNotFound) {
-		t.Fatalf("the old phone must be signed out, got %v", err)
+	if _, err := e.sessions.GetByToken(ctx, "old-phone"); !errors.Is(err, repository.ErrSessionMoved) {
+		t.Fatalf("the old phone must learn its account moved, got %v", err)
 	}
 	if _, err := e.sessions.GetByToken(ctx, "new-phone"); err != nil {
 		t.Fatalf("the restoring phone must stay signed in: %v", err)
@@ -240,8 +240,8 @@ func TestBackupRepository_OverlappingRestoresKeepOne(t *testing.T) {
 	}
 
 	errs := e.whileLocked(t, func(pgx.Tx) {},
-		func() error { return e.repo.ConfirmRestored(ctx, e.userID, ids[0], v) },
-		func() error { return e.repo.ConfirmRestored(ctx, e.userID, ids[1], v) },
+		func() error { _, err := e.repo.ConfirmRestored(ctx, e.userID, ids[0], v); return err },
+		func() error { _, err := e.repo.ConfirmRestored(ctx, e.userID, ids[1], v); return err },
 	)
 	winner := -1
 	for i, err := range errs {
@@ -261,7 +261,58 @@ func TestBackupRepository_OverlappingRestoresKeepOne(t *testing.T) {
 	if _, err := e.sessions.GetByToken(ctx, tokens[winner]); err != nil {
 		t.Fatalf("the winning restore's session must survive: %v", err)
 	}
-	if _, err := e.sessions.GetByToken(ctx, tokens[1-winner]); !errors.Is(err, repository.ErrSessionNotFound) {
+	if _, err := e.sessions.GetByToken(ctx, tokens[1-winner]); !errors.Is(err, repository.ErrSessionMoved) {
 		t.Fatalf("the losing restore's session must end, got %v", err)
+	}
+}
+
+// A moved answer lasts only as long as the session would have
+func TestBackupRepository_MovedSessionExpires(t *testing.T) {
+	e := newBackupEnv(t)
+	ctx := context.Background()
+	oldPhone := e.session(t, "old-phone")
+	newPhone := e.session(t, "new-phone")
+	v, err := e.repo.Put(ctx, e.userID, oldPhone, 0, []byte("a"))
+	if err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	if _, err := e.repo.ConfirmRestored(ctx, e.userID, newPhone, v); err != nil {
+		t.Fatalf("confirm: %v", err)
+	}
+	if _, err := e.pool.Exec(ctx,
+		`UPDATE moved_sessions SET expires_at = now() - interval '1 second' WHERE user_id = $1`,
+		e.userID); err != nil {
+		t.Fatalf("expire: %v", err)
+	}
+	if _, err := e.sessions.GetByToken(ctx, "old-phone"); !errors.Is(err, repository.ErrSessionNotFound) {
+		t.Fatalf("an expired move must read as signed out, got %v", err)
+	}
+}
+
+// Each restore moves the account to a new generation, and a session ended by
+// one keeps saying so even when it tries to extend
+func TestBackupRepository_RestoreAdvancesGeneration(t *testing.T) {
+	e := newBackupEnv(t)
+	ctx := context.Background()
+	oldPhone := e.session(t, "old-phone")
+	newPhone := e.session(t, "new-phone")
+	v, err := e.repo.Put(ctx, e.userID, oldPhone, 0, []byte("a"))
+	if err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	first, err := e.repo.ConfirmRestored(ctx, e.userID, newPhone, v)
+	if err != nil {
+		t.Fatalf("confirm: %v", err)
+	}
+	second, err := e.repo.ConfirmRestored(ctx, e.userID, newPhone, v)
+	if err != nil {
+		t.Fatalf("confirm again: %v", err)
+	}
+	if first != 1 || second != 2 {
+		t.Fatalf("generations = %d, %d, want 1, 2", first, second)
+	}
+	err = e.sessions.ExtendByToken(ctx, "old-phone", time.Now().Add(time.Hour))
+	if !errors.Is(err, repository.ErrSessionMoved) {
+		t.Fatalf("extending a moved session = %v, want ErrSessionMoved", err)
 	}
 }

@@ -2,12 +2,14 @@ package middleware
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/freytastic/miuchio/internal/apierr"
 	"github.com/freytastic/miuchio/internal/model"
+	"github.com/freytastic/miuchio/internal/repository"
 	"github.com/google/uuid"
 )
 
@@ -46,6 +48,10 @@ func (m *AuthMiddleware) Authenticate(next http.Handler) http.Handler {
 
 		token := parts[1]
 		session, err := m.sessionRepo.GetByToken(r.Context(), token)
+		if errors.Is(err, repository.ErrSessionMoved) {
+			apierr.Write(w, r, apierr.SessionMoved())
+			return
+		}
 		if err != nil {
 			apierr.Write(w, r, apierr.Auth("invalid or expired session").WithCause(err))
 			return

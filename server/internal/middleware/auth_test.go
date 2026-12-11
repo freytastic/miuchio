@@ -5,10 +5,12 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/freytastic/miuchio/internal/model"
+	"github.com/freytastic/miuchio/internal/repository"
 	"github.com/google/uuid"
 )
 
@@ -107,5 +109,23 @@ func TestAuthMiddleware_Authenticate(t *testing.T) {
 				t.Errorf("expected status %d, got %d", tt.expectedStatus, rr.Code)
 			}
 		})
+	}
+}
+
+// The code, not just the status, is what tells the phone to clear itself
+func TestAuthMiddleware_MovedSessionSaysSo(t *testing.T) {
+	store := &MockSessionStore{GetByTokenFunc: func(context.Context, string) (*model.Session, error) {
+		return nil, repository.ErrSessionMoved
+	}}
+	handler := NewAuthMiddleware(store).Authenticate(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("a moved session must not reach the handler")
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/any-path", nil)
+	req.Header.Set("Authorization", "Bearer moved-token")
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusUnauthorized || !strings.Contains(rr.Body.String(), "E_SESSION_MOVED") {
+		t.Errorf("got %d %s, want 401 E_SESSION_MOVED", rr.Code, rr.Body.String())
 	}
 }

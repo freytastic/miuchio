@@ -118,3 +118,30 @@ func TestRefresh_StatusSeparatesDeadSessionFromInternalFailure(t *testing.T) {
 		})
 	}
 }
+
+// A phone a restore signed out is told why, also when the restore lands
+// between the read and the extension
+func TestRefresh_MovedSessionSaysSo(t *testing.T) {
+	live := func(context.Context, string) (*model.Session, error) {
+		return &model.Session{ExpiresAt: time.Now().Add(time.Hour)}, nil
+	}
+	for name, store := range map[string]*refreshSessionStore{
+		"before the read": {get: func(context.Context, string) (*model.Session, error) {
+			return nil, repository.ErrSessionMoved
+		}},
+		"during the extension": {get: live, extend: func(context.Context, string, time.Time) error {
+			return repository.ErrSessionMoved
+		}},
+	} {
+		svc := service.NewAuthService(stubOTP{}, stubUsers{}, store,
+			stubEmail{}, []byte("test-email-hmac-key-32-bytes!!!!"))
+		req := httptest.NewRequest(http.MethodPost, "/auth/otp/refresh",
+			strings.NewReader(`{"refreshToken":"tok"}`))
+		rec := httptest.NewRecorder()
+		NewAuthHandler(svc).Refresh(rec, req)
+
+		if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "E_SESSION_MOVED") {
+			t.Errorf("%s: got %d %s, want 401 E_SESSION_MOVED", name, rec.Code, rec.Body.String())
+		}
+	}
+}
