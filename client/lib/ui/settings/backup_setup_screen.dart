@@ -15,9 +15,12 @@ import 'package:provider/provider.dart';
 
 enum _Step { intro, code, check, done }
 
-// Makes a code, shows it, has two groups typed back, then turns backup on
+// Makes a code, shows it, has two groups typed back, then turns backup on or
+// replaces the code backup already uses
 class BackupSetupScreen extends StatefulWidget {
-  const BackupSetupScreen({super.key});
+  final bool replacing;
+
+  const BackupSetupScreen({super.key, this.replacing = false});
 
   @override
   State<BackupSetupScreen> createState() => _BackupSetupScreenState();
@@ -86,11 +89,17 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
     try {
       if (!await identity.isBootstrapped()) {
         error = BackupCopy.notReady;
+      } else if (_new) {
+        await writer.changeCode(_code!);
       } else {
         await writer.enable(_code!);
       }
+    } on CodeChangeWaiting {
+      _waiting = true;
     } catch (_) {
-      if (writer.status == BackupStatus.off) {
+      if (_new) {
+        error = BackupCopy.newCodeFailed;
+      } else if (writer.status == BackupStatus.off) {
         error = BackupCopy.failed;
       } else {
         _waiting = true;
@@ -104,6 +113,8 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
     });
   }
 
+  bool get _new => widget.replacing;
+
   // Leaving disposes the screen, which zeroes the code
   @override
   Widget build(BuildContext context) =>
@@ -111,12 +122,15 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
 
   Widget _page(BuildContext context) => switch (_step) {
         _Step.intro => SettingsPage(
-            title: BackupCopy.introTitle,
+            title: _new ? BackupCopy.newIntroTitle : BackupCopy.introTitle,
             glyph: Icons.cloud_outlined,
             children: [
-              const SettingsLead(BackupCopy.introLead),
+              SettingsLead(
+                  _new ? BackupCopy.newIntroLead : BackupCopy.introLead),
               const SizedBox(height: 32),
-              WarmButton(label: BackupCopy.make, onTap: _make),
+              WarmButton(
+                  label: _new ? BackupCopy.makeNew : BackupCopy.make,
+                  onTap: _make),
               const SizedBox(height: 6),
               Center(
                 child: WarmTextButton(
@@ -127,7 +141,7 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
             ],
           ),
         _Step.code => SettingsPage(
-            title: BackupCopy.codeTitle,
+            title: _new ? BackupCopy.newCodeTitle : BackupCopy.codeTitle,
             children: [
               const SettingsLead(BackupCopy.codeWarning),
               const SizedBox(height: 26),
@@ -179,7 +193,10 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
                       style: Warm.pageFact.copyWith(color: Warm.warn)),
                 ),
               const SizedBox(height: 26),
-              WarmButton(label: BackupCopy.turnOn, busy: _busy, onTap: _turnOn),
+              WarmButton(
+                  label: _new ? BackupCopy.saveNew : BackupCopy.turnOn,
+                  busy: _busy,
+                  onTap: _turnOn),
               const SizedBox(height: 6),
               Center(
                 child: WarmTextButton(
@@ -195,11 +212,15 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
             ],
           ),
         _Step.done => SettingsPage(
-            title: BackupCopy.doneTitle,
+            title: _new ? BackupCopy.newDoneTitle : BackupCopy.doneTitle,
             glyph: Icons.cloud_done_outlined,
             children: [
-              SettingsLead(
-                  _waiting ? BackupCopy.doneWaitingLead : BackupCopy.doneLead),
+              SettingsLead(switch ((_new, _waiting)) {
+                (false, false) => BackupCopy.doneLead,
+                (false, true) => BackupCopy.doneWaitingLead,
+                (true, false) => BackupCopy.newDoneLead,
+                (true, true) => BackupCopy.newWaitingLead,
+              }),
               const SizedBox(height: 32),
               WarmButton(
                 label: BackupCopy.done,

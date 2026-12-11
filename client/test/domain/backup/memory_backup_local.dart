@@ -24,8 +24,30 @@ class MemoryBackupLocal implements BackupLocal {
   @override
   Future<void> saveAttention(BackupAttention? a) async => attentionSaved = a;
   @override
-  Future<T> useCode<T>(Future<T> Function(RecoveryCode code) fn) =>
-      fn(RecoveryCode.fromBytes(code!));
+  Future<T> useCode<T>(
+          Future<T> Function(RecoveryCode code, String? pendingId) fn) =>
+      pending != null
+          ? fn(RecoveryCode.fromBytes(pending!), '$pendingSaves')
+          : fn(RecoveryCode.fromBytes(code!), null);
+
+  Uint8List? pending;
+  var pendingSaves = 0;
+  @override
+  Future<void> savePendingCode(RecoveryCode c) async {
+    if (pending != null) throw StateError('a new code is already waiting');
+    pending = Uint8List.fromList(c.bytes);
+    pendingSaves++;
+  }
+
+  @override
+  Future<bool> hasPendingCode() async => pending != null;
+
+  @override
+  Future<void> promotePendingCode(String pendingId) async {
+    if (pending == null || pendingId != '$pendingSaves') return;
+    code = pending;
+    pending = null;
+  }
 
   Uint8List? code;
   String? digest;
@@ -45,6 +67,7 @@ class MemoryBackupLocal implements BackupLocal {
     stored = null;
     attentionSaved = null;
     code = null;
+    pending = null;
     digest = null;
   }
 }

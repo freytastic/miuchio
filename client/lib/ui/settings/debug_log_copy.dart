@@ -45,6 +45,7 @@ abstract class DebugLogCopy {
         DebugEvent.liveDropped => 'Live updates disconnected',
         DebugEvent.keystoreFailed => 'Secure storage error',
         DebugEvent.albumBlocked => 'Album update blocked by a security check',
+        DebugEvent.backupFailed => 'Backup didn’t save',
       };
 
   // Names a cause only when the recorded reason actually establishes it

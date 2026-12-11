@@ -114,7 +114,7 @@ void main() {
         ]..sort());
     expect(await loadOrCreateCacheRootKey(store), cacheRoot);
     expect(await owner.read(), _userId);
-    expect(await backup.useCode((c) async => Uint8List.fromList(c.bytes)),
+    expect(await backup.useCode((c, _) async => Uint8List.fromList(c.bytes)),
         code.bytes);
     expect(await labels.isCatchUpFirst(), isTrue);
 

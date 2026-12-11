@@ -20,6 +20,7 @@ import 'package:miuchio/app/backup_vault.dart';
 import 'package:miuchio/app/cover_wiring.dart';
 import 'package:miuchio/app/device_wipe.dart';
 import 'package:miuchio/app/key_recovery.dart';
+import 'package:miuchio/app/profile_recovery.dart';
 import 'package:miuchio/app/name_resolvers.dart';
 import 'package:miuchio/app/realtime_router.dart';
 import 'package:miuchio/app/rotation_roster.dart';
@@ -223,8 +224,17 @@ void main() async {
   bool isListed(String albumId) => appState.albums.any((a) => a.id == albumId);
   appState.attachAlbumNameResolver(albumNameResolver(
       cache: nameCache, albumKeys: albumKeyStore, isListed: isListed));
-  appState.attachMemberNameResolver(memberNameResolver(
-      cache: nameCache, albumKeys: albumKeyStore, isListed: isListed));
+  final openMemberName = memberNameResolver(
+      cache: nameCache, albumKeys: albumKeyStore, isListed: isListed);
+  appState.attachMemberNameResolver(openMemberName);
+  final profileRecovery = ProfileRecovery(
+    storedName: StorageService().getName,
+    setName: appState.setProfileName,
+    openName: openMemberName,
+    avatar: ownAvatar,
+    adoptAvatar: ownAvatar.adopt,
+    openAvatar: avatarFetcher(albumKeyStore, avatarApi),
+  );
   // Identity pins and signer bindings remain sealed across logout
   final identityPinStore = await IdentityPinStore.open(
       cacheRootKey: cacheRootKey, onChanged: backupMutations.touch);
@@ -812,6 +822,7 @@ void main() async {
         Provider<AccountOwnerStore>.value(value: accountOwner),
         Provider<BackupWriter>.value(value: backupWriter),
         Provider<BackupRestorer>.value(value: backupRestorer),
+        Provider<ProfileRecovery>.value(value: profileRecovery),
       ],
       child: MiuchioApp(
         mediaCacheManager: mediaCacheManager,

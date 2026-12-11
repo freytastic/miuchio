@@ -26,6 +26,12 @@ class _BackupPageState extends State<BackupPage> {
   Future<void> _turnOn() => Navigator.of(context)
       .push(MaterialPageRoute<void>(builder: (_) => const BackupSetupScreen()));
 
+  Future<void> _newCode() {
+    setState(() => _shown = null);
+    return Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => const BackupSetupScreen(replacing: true)));
+  }
+
   Future<void> _toggleCode(BackupWriter writer) async {
     if (_shown != null) return setState(() => _shown = null);
     final groups = await writer.codeGroups();
@@ -134,6 +140,30 @@ class _BackupPageState extends State<BackupPage> {
                   onTap: () => _toggleCode(writer),
                 ),
               ),
+              if (writer.codeChangeWaiting) ...[
+                const SettingsSoft(BackupCopy.newCodeWaiting),
+                if (status != BackupStatus.attention)
+                  Transform.translate(
+                    offset: const Offset(-12, 0),
+                    child: WarmTextButton(
+                      label: BackupCopy.tryAgain,
+                      color: Warm.ink,
+                      onTap: _busy
+                          ? null
+                          : () => _run(writer.retry, BackupCopy.retryFailed),
+                    ),
+                  ),
+              ]
+              // Whatever needs attention would stop the new code's file too
+              else if (status != BackupStatus.attention)
+                Transform.translate(
+                  offset: const Offset(-12, 0),
+                  child: WarmTextButton(
+                    label: BackupCopy.newCode,
+                    color: Warm.ink,
+                    onTap: _busy ? null : _newCode,
+                  ),
+                ),
               Transform.translate(
                 offset: const Offset(-12, 0),
                 child: WarmTextButton(

@@ -18,6 +18,7 @@ import 'package:miuchio/e2ee/identity.dart';
 import 'package:miuchio/data/api/session_refresher.dart';
 import 'package:miuchio/app/app.dart' show rootNavigatorKey;
 import 'package:miuchio/domain/account/account_deletion.dart' show TerminalWipe;
+import 'package:miuchio/app/profile_recovery.dart';
 import 'package:miuchio/domain/account/account_gate.dart';
 import 'package:miuchio/domain/account/sign_in_gate.dart';
 import 'package:miuchio/domain/backup/backup_writer.dart';
@@ -94,6 +95,7 @@ class _LandingPageState extends State<LandingPage> {
         final wipe = context.read<TerminalWipe>();
         final backup = context.read<BackupWriter>();
         final realtime = context.read<RealtimeService>();
+        final profile = context.read<ProfileRecovery>();
         unawaited(_warmSession(
           userService: userService,
           albumService: albumService,
@@ -106,6 +108,7 @@ class _LandingPageState extends State<LandingPage> {
           wipe: wipe,
           backup: backup,
           realtime: realtime,
+          profile: profile,
         ));
       }
     }
@@ -146,6 +149,7 @@ class _LandingPageState extends State<LandingPage> {
     required TerminalWipe wipe,
     required BackupWriter backup,
     required RealtimeService realtime,
+    required ProfileRecovery profile,
   }) async {
     try {
       await SessionRefresher().renewIfDue();
@@ -189,6 +193,9 @@ class _LandingPageState extends State<LandingPage> {
     }
     await _runCryptoHygiene(identity, epochProcessor, rotationRecovery,
         appState, albumIds, listed);
+    try {
+      await profile.recover(appState.albums);
+    } catch (_) {/* tried again on the next launch */}
   }
 
   // Use the root navigator after Landing has been replaced
