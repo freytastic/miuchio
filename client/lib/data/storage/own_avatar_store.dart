@@ -58,6 +58,21 @@ class OwnAvatarStore extends ChangeNotifier implements OwnAvatar {
     return _persist();
   }
 
+  // A photo read back from an album, already shown there. Ignored once this
+  // phone knows its own choice, so a newer pick is never replaced
+  Future<void> adopt(Uint8List jpeg,
+      {required String albumId, required String avatarId}) {
+    if (_state != OwnAvatarState.unknown) return Future.value();
+    _state = OwnAvatarState.set;
+    _revision = const Uuid().v4();
+    _jpeg = jpeg;
+    _published
+      ..clear()
+      ..[albumId] = avatarId;
+    notifyListeners();
+    return _persist();
+  }
+
   Future<void> remove() {
     _state = OwnAvatarState.removed;
     _revision = null;
