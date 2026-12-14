@@ -5,6 +5,7 @@ import 'package:miuchio/ui/theme/warm_tokens.dart';
 import 'package:miuchio/data/storage/media_cache_manager.dart';
 import 'package:miuchio/e2ee/media_record.dart';
 import 'package:miuchio/ui/album/album_copy.dart';
+import 'package:miuchio/ui/album/delete_photos_panel.dart';
 import 'package:miuchio/ui/album/peek_dock.dart';
 import 'package:miuchio/ui/album/photo_sheets.dart';
 import 'package:miuchio/ui/widgets/encrypted_image.dart';
@@ -51,11 +52,16 @@ class PhotoViewerScreen extends StatefulWidget {
   // Offered on photos that aren't yours
   final Future<void> Function(MediaRecord record)? onReport;
   final Widget Function(MediaRecord record, int cacheWidth)? imageBuilder;
+  final String albumTitle;
+  // Opened from the peek's Details: the details come up over the photo
+  final bool startDetails;
 
   const PhotoViewerScreen({
     super.key,
     required this.records,
     required this.initialIndex,
+    required this.albumTitle,
+    this.startDetails = false,
     required this.cache,
     required this.nameOf,
     required this.faceOf,
@@ -101,6 +107,11 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen>
   @override
   void initState() {
     super.initState();
+    if (widget.startDetails) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _details();
+      });
+    }
     _settle = AnimationController(
         vsync: this, duration: const Duration(milliseconds: 320))
       ..addListener(() => _pull.value =
@@ -133,7 +144,8 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen>
       face: widget.faceOf(record.uploaderToken, 40),
       name: _nameOf(record),
       mine: mine,
-      position: '${_index + 1} / ${_records.length}',
+      album: widget.albumTitle,
+      position: AlbumCopy.position(_index + 1, _records.length),
       onReport: report == null || mine ? null : () => report(record),
     );
   }
@@ -193,7 +205,11 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen>
   Future<void> _delete() async {
     // Chosen before the sheet opens, a restore underneath can move _current
     final record = _current;
-    if (!await confirmPhotoDelete(context) || !mounted) return;
+    if (!await askDeletePhotos(context,
+            album: widget.albumTitle, photos: [record]) ||
+        !mounted) {
+      return;
+    }
     _lastDeleted = record.id;
     final gone = widget.onDelete(record);
     setState(() {

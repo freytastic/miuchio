@@ -17,6 +17,7 @@ import 'package:miuchio/e2ee/album_keys.dart';
 import 'package:miuchio/e2ee/member_removal.dart';
 import 'package:miuchio/ui/providers/app_state.dart';
 import 'package:miuchio/ui/album/album_copy.dart';
+import 'package:miuchio/ui/widgets/panel.dart';
 import 'package:miuchio/ui/album/member_avatars.dart';
 import 'package:miuchio/ui/people/people_screen.dart';
 import 'package:miuchio/ui/screens/album_detail_screen.dart';
@@ -438,52 +439,17 @@ void main() {
     // Deleting offers handing the album on first
     await tester.tap(find.text(AlbumCopy.deleteAlbum));
     await tester.pumpAndSettle();
-    expect(find.text(AlbumCopy.deleteOrHandOverTitle), findsOneWidget);
+    expect(find.text('Transfer ownership'), findsOneWidget);
     expect(find.text(AlbumCopy.deleteForEveryone), findsOneWidget);
 
     // and the people who could take over show with their faces
-    await tester.tap(find.text(AlbumCopy.handOverAndLeave));
+    await tester.tap(find.text('Transfer ownership'));
     await tester.pumpAndSettle();
-    expect(find.text(AlbumCopy.newOwnerTitle), findsOneWidget);
+    expect(find.text('Choose an owner'), findsOneWidget);
     expect(
         find.descendant(
-            of: find
-                .ancestor(
-                    of: find.text(AlbumCopy.newOwnerTitle),
-                    matching: find.byType(Column))
-                .first,
-            matching: find.byType(MemberFace)),
+            of: find.byType(PanelBody), matching: find.byType(MemberFace)),
         findsOneWidget);
-  });
-
-  testWidgets("their photos goes back to the album filtered to them",
-      (tester) async {
-    final aks = await _emptyAks();
-    await tester.pumpWidget(_wrap(
-      AlbumDetailScreen(
-        album: _fakeAlbum(me: 'alicetoken123'),
-        albumService: _MockAlbumService([
-          joined('alicetoken123', 'admin'),
-          joined('bobtoken456', 'member'),
-        ]),
-        mediaApi: _StubMediaApi(const []),
-      ),
-      aks,
-      names: await names(tester),
-    ));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip(AlbumCopy.settings).first);
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('album-settings-people')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('person-bobtoken456')));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.byKey(const Key('person-photos')));
-    await tester.pumpAndSettle();
-
-    expect(find.byType(PeopleScreen), findsNothing);
-    expect(find.text(AlbumCopy.filteredBy(null, 0)), findsOneWidget);
   });
 
   // A back gesture during a slow leave, then

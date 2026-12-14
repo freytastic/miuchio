@@ -11,7 +11,7 @@ import 'package:miuchio/ui/widgets/blur_scrim.dart';
 import 'package:miuchio/ui/widgets/peek_route.dart';
 
 import 'album_copy.dart';
-import 'album_stats.dart';
+import 'delete_photos_panel.dart';
 import 'photo_sheets.dart';
 import 'package:miuchio/ui/album/peek_dock.dart';
 
@@ -29,6 +29,10 @@ class PhotoPeek extends StatefulWidget {
   final Widget? uploaderFace;
   final bool isOwner;
   final Future<void> Function() onDelete;
+  final String albumTitle;
+  final ValueChanged<bool> onOpen;
+  // True once a report went out, which closes the peek
+  final Future<bool> Function() onReport;
   final double aspectRatio;
   final WidgetBuilder previewBuilder;
   final PeekFullImageBuilder fullImageBuilder;
@@ -40,6 +44,9 @@ class PhotoPeek extends StatefulWidget {
     required this.uploaderName,
     required this.isOwner,
     required this.onDelete,
+    required this.albumTitle,
+    required this.onOpen,
+    required this.onReport,
     required this.aspectRatio,
     required this.previewBuilder,
     required this.fullImageBuilder,
@@ -55,6 +62,9 @@ class PhotoPeek extends StatefulWidget {
     Widget? uploaderFace,
     required bool isOwner,
     required Future<void> Function() onDelete,
+    required String albumTitle,
+    required ValueChanged<bool> onOpen,
+    required Future<bool> Function() onReport,
     required double aspectRatio,
     required WidgetBuilder previewBuilder,
     required PeekFullImageBuilder fullImageBuilder,
@@ -68,6 +78,9 @@ class PhotoPeek extends StatefulWidget {
           uploaderFace: uploaderFace,
           isOwner: isOwner,
           onDelete: onDelete,
+          albumTitle: albumTitle,
+          onOpen: onOpen,
+          onReport: onReport,
           aspectRatio: aspectRatio,
           previewBuilder: previewBuilder,
           fullImageBuilder: fullImageBuilder,
@@ -134,7 +147,6 @@ class _PhotoPeekState extends State<PhotoPeek> with TickerProviderStateMixin {
   void dispose() {
     _captionDelay.cancel();
     _controlsDelay.cancel();
-    _noteTimer?.cancel();
     (_entry as CurvedAnimation).dispose();
     (_sharp as CurvedAnimation).dispose();
     _photo.dispose();
@@ -145,18 +157,20 @@ class _PhotoPeekState extends State<PhotoPeek> with TickerProviderStateMixin {
   }
 
   Future<void> _confirmDelete() async {
-    if (await confirmPhotoDelete(context)) await widget.onDelete();
+    if (await askDeletePhotos(context,
+        album: widget.albumTitle, photos: [widget.record])) {
+      await widget.onDelete();
+    }
   }
 
-  String? _note;
-  Timer? _noteTimer;
+  // The peek makes way for the full screen viewer
+  void _open(bool details) {
+    Navigator.of(context).pop();
+    widget.onOpen(details);
+  }
 
-  void _say(String note) {
-    _noteTimer?.cancel();
-    setState(() => _note = note);
-    _noteTimer = Timer(const Duration(milliseconds: 1800), () {
-      if (mounted) setState(() => _note = null);
-    });
+  Future<void> _report() async {
+    if (await widget.onReport() && mounted) Navigator.of(context).pop();
   }
 
   void _keepOpen() {}
@@ -230,8 +244,6 @@ class _PhotoPeekState extends State<PhotoPeek> with TickerProviderStateMixin {
                                     face: widget.uploaderFace,
                                     uploader: widget.uploaderName,
                                     createdAt: widget.record.createdAt,
-                                    bytes:
-                                        AlbumStats.storedBytes(widget.record),
                                     now: widget.now,
                                   ),
                                 ),
@@ -242,10 +254,10 @@ class _PhotoPeekState extends State<PhotoPeek> with TickerProviderStateMixin {
                                   scaleFrom: 0.96,
                                   child: PeekDock(
                                     owner: widget.isOwner,
-                                    onHeart: () => _say(AlbumCopy.heartSoon),
-                                    onSave: () => _say(AlbumCopy.saveSoon),
+                                    onOpen: () => _open(false),
+                                    onDetails: () => _open(true),
                                     onDelete: _confirmDelete,
-                                    onSay: () => _say(AlbumCopy.commentSoon),
+                                    onReport: _report,
                                   ),
                                 ),
                               ],
@@ -255,20 +267,6 @@ class _PhotoPeekState extends State<PhotoPeek> with TickerProviderStateMixin {
                       );
                     },
                   ),
-                ),
-              ),
-            ),
-          ),
-          Positioned(
-            left: 0,
-            right: 0,
-            top: MediaQuery.paddingOf(context).top + 16,
-            child: IgnorePointer(
-              child: Center(
-                child: AnimatedOpacity(
-                  opacity: _note == null ? 0 : 1,
-                  duration: Warm.quick,
-                  child: PeekNote(text: _note ?? ''),
                 ),
               ),
             ),
@@ -426,14 +424,12 @@ class _Caption extends StatelessWidget {
   final Widget? face;
   final String? uploader;
   final DateTime createdAt;
-  final int bytes;
   final DateTime Function()? now;
 
   const _Caption({
     this.face,
     required this.uploader,
     required this.createdAt,
-    required this.bytes,
     this.now,
   });
 
@@ -464,22 +460,12 @@ class _Caption extends StatelessWidget {
             color: Color(0xA8FFFFFF),
           ),
         ),
-        const _CaptionDot(),
-        Text(
-          AlbumStats.formatBytes(bytes),
-          style: const TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w500,
-            color: Color(0xA8FFFFFF),
-          ),
-        ),
       ],
     );
   }
 
   static String formatWhen(DateTime at, {DateTime? now}) =>
       formatPhotoDay(at, now: now);
-
 }
 
 class _CaptionDot extends StatelessWidget {

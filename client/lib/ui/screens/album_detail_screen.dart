@@ -9,15 +9,20 @@ import 'package:provider/provider.dart';
 import 'package:miuchio/data/api/album_api.dart';
 import 'package:miuchio/data/api/api_error.dart';
 import 'package:miuchio/data/api/media_api.dart';
+import 'package:miuchio/data/api/safety_api.dart';
 import 'package:miuchio/data/storage/media_cache_manager.dart';
 import 'package:miuchio/data/storage/media_catalog.dart';
 import 'package:miuchio/data/storage/name_cache.dart';
+import 'package:miuchio/data/storage/safety_store.dart';
 import 'package:miuchio/domain/upload/upload_ports.dart';
 import 'package:miuchio/crypto/uuid_bytes.dart';
 import 'package:miuchio/ui/album/add_people_sheet.dart';
 import 'package:miuchio/ui/album/album_banners.dart';
 import 'package:miuchio/ui/album/album_media_grid.dart';
+import 'package:miuchio/ui/album/album_panels.dart';
 import 'package:miuchio/ui/album/album_copy.dart';
+import 'package:miuchio/ui/album/delete_photos_panel.dart';
+import 'package:miuchio/ui/album/album_empty.dart';
 import 'package:miuchio/ui/album/album_foot.dart';
 import 'package:miuchio/ui/album/album_header.dart';
 import 'package:miuchio/ui/album/album_info_screen.dart';
@@ -26,9 +31,9 @@ import 'package:miuchio/ui/album/album_settings_screen.dart';
 import 'package:miuchio/ui/album/album_stats.dart';
 import 'package:miuchio/ui/album/member_avatars.dart';
 import 'package:miuchio/ui/album/photo_delete.dart';
-import 'package:miuchio/ui/album/photo_sheets.dart';
 import 'package:miuchio/ui/album/photo_peek.dart';
 import 'package:miuchio/ui/album/photo_select.dart';
+import 'package:miuchio/ui/album/safety_copy.dart';
 import 'package:miuchio/ui/album/safety_flows.dart';
 import 'package:miuchio/ui/providers/latest_only.dart';
 import 'package:miuchio/ui/providers/upload_queue_model.dart';
@@ -49,12 +54,14 @@ import 'package:miuchio/ui/providers/app_state.dart';
 import 'package:miuchio/ui/shelf/shelf_data.dart';
 import 'package:miuchio/ui/screens/photo_viewer_screen.dart';
 import 'package:miuchio/ui/people/people_screen.dart';
+import 'package:miuchio/ui/people/person_panel.dart';
+import 'package:miuchio/ui/people/security_code.dart';
 import 'package:miuchio/ui/theme/warm_tokens.dart';
 import 'package:miuchio/ui/widgets/member_face.dart';
 import 'package:miuchio/ui/widgets/decrypted_image_preview.dart';
 import 'package:miuchio/ui/widgets/encrypted_image.dart';
+import 'package:miuchio/ui/widgets/encrypted_thumbnail.dart';
 import 'package:miuchio/ui/widgets/pressable_scale.dart';
-import 'package:miuchio/ui/widgets/safety_number_sheet.dart';
 
 Future<List<XFile>> _systemPicker({int limit = 0}) =>
     ImagePicker().pickMultiImage(limit: limit);
@@ -151,8 +158,10 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
           onAlbumInfo: _openAlbumInfo,
           onAddSomeone: _openAddMember,
           // Decided when tapped, the album may change hands while this is open
-          onLeaveOrDelete: () => _isOwner ? _deleteAlbum() : _leave(),
-          onLeaveAsOwner: _successors.isEmpty ? null : _leaveAsOwner,
+          onLeaveOrDelete: _leaveOrDelete,
+          onLeaveAsOwner: _successors.isEmpty
+              ? null
+              : () => _ownerLeave(OwnerStart.successor),
         ),
       ));
 
@@ -176,48 +185,67 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
 
   Future<void> _makeOwner(AlbumMember m) async {
     final messenger = ScaffoldMessenger.of(context);
-    if (!await confirmSheet(
-      context,
-      key: 'make-owner',
-      title: AlbumCopy.makeOwnerTitle(_memberName(m)),
-      body: AlbumCopy.makeOwnerBody,
-      confirm: AlbumCopy.makeOwner,
-      cancel: AlbumCopy.deleteCancel,
-    )) {
-      return;
-    }
-    if (!mounted) return;
     final note = await _handOver(m, leave: false);
-    if (note != null) messenger.showSnackBar(_note(note));
+    messenger.showSnackBar(_note(note ?? AlbumCopy.nowOwner(_memberName(m))));
     if (mounted) await _loadMembers();
   }
 
-  Future<void> _leaveAsOwner() async {
+  // Decided when tapped, the album may change hands while this is open
+  Future<void> _leaveOrDelete() {
+    if (!_isOwner) return _leave();
+    return _ownerLeave(
+        _successors.isEmpty ? OwnerStart.delete : OwnerStart.deleteAsk);
+  }
+
+  YourPhotos _yours() {
+    final mine = _visible.where(_isMine).toList();
+    final cache = context.read<MediaCacheManager>();
+    return YourPhotos(mine.length, [
+      for (final r in mine.take(3)) EncryptedThumbnail(record: r, cache: cache),
+    ]);
+  }
+
+  String get _title =>
+      context.read<AppState>().albumDisplayName(widget.album.id) ??
+      SafetyCopy.untitled;
+
+  Future<void> _ownerLeave(OwnerStart start) async {
     final names = _resolvedNames();
-    final choices = [
-      for (final m in _successors)
-        SheetChoice(m, Icons.person_outline_rounded, _memberName(m),
-            lead: _face(m.memberToken, names[m.memberToken], 40)),
-    ];
-    if (choices.isEmpty) return;
-    final successor = await askChoice<AlbumMember>(context,
-        title: AlbumCopy.newOwnerTitle, choices: choices);
-    if (successor == null || !mounted) return;
+    final heirs = {for (final m in _successors) m.memberToken: m};
+    final decision = await askOwnerLeave(
+      context,
+      album: widget.album,
+      title: _title,
+      photos: _visible.length,
+      people: _members.where((m) => !m.revoked).length,
+      members: [
+        for (final m in heirs.values)
+          PanelPerson(
+            token: m.memberToken,
+            name: _memberName(m),
+            face: (size) => _face(m.memberToken, names[m.memberToken], size),
+          ),
+      ],
+      yours: _yours(),
+      deleteByDefault: context.read<AppState>().deleteMediaOnLeave,
+      start: start,
+    );
+    if (decision == null || !mounted) return;
+    final heir = heirs[decision.heir?.token];
+    if (heir == null) return _deleteAlbum();
     final navigator = Navigator.of(context);
     final route = ModalRoute.of(context);
     final messenger = ScaffoldMessenger.of(context);
-    final deletePhotos = await confirmLeave(context,
-        deletePhotos: context.read<AppState>().deleteMediaOnLeave);
-    if (deletePhotos == null || !mounted) return;
     // We pop ourselves, so the removal notice must not pop again
     _accessLost = true;
-    final note =
-        await _handOver(successor, leave: true, deletePhotos: deletePhotos);
+    final note = await _handOver(heir,
+        leave: true, deletePhotos: decision.deletePhotos);
     if (note != null) {
       _accessLost = false;
       messenger.showSnackBar(_note(note));
       return;
     }
+    messenger.showSnackBar(_note(AlbumCopy.nowOwner(_memberName(heir))));
     _closeAlbum(navigator, route);
   }
 
@@ -255,6 +283,15 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
       _members.where((m) => m.role == 'admin' && !m.revoked).firstOrNull;
 
   Future<void> _leave() async {
+    final deletePhotos = await askLeave(context,
+        title: _title,
+        yours: _yours(),
+        deleteByDefault: context.read<AppState>().deleteMediaOnLeave);
+    if (deletePhotos == null || !mounted) return;
+    await _leaveNow(deletePhotos);
+  }
+
+  Future<void> _leaveNow(bool deletePhotos, {String? said}) async {
     final albumId = uuidToBytes(widget.album.id);
     final myToken = widget.album.memberToken;
     if (albumId == null || myToken == null) return;
@@ -262,9 +299,6 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
     final route = ModalRoute.of(context);
     final messenger = ScaffoldMessenger.of(context);
     final removal = context.read<MemberRemovalCoordinator>();
-    final deletePhotos = await confirmLeave(context,
-        deletePhotos: context.read<AppState>().deleteMediaOnLeave);
-    if (deletePhotos == null) return;
     // We pop ourselves, so the removal notice must not pop again
     _accessLost = true;
     try {
@@ -277,6 +311,8 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
     } catch (_) {
       // The server already let us go, a failed local wipe is retried by cleanup
     }
+    messenger.showSnackBar(_note(
+        said ?? (deletePhotos ? AlbumCopy.leftDeleted : AlbumCopy.left)));
     _closeAlbum(navigator, route);
   }
 
@@ -297,35 +333,8 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
     final messenger = ScaffoldMessenger.of(context);
     final removal = context.read<MemberRemovalCoordinator>();
     final appState = context.read<AppState>();
-    // Someone who can take over makes deleting for everyone optional
-    if (_successors.isNotEmpty) {
-      final handOver = await askChoice<bool>(
-        context,
-        title: AlbumCopy.deleteOrHandOverTitle,
-        choices: const [
-          SheetChoice(true, Icons.person_outline_rounded,
-              AlbumCopy.handOverAndLeave,
-              detail: AlbumCopy.handOverAndLeaveNote),
-          SheetChoice(false, Icons.delete_outline_rounded,
-              AlbumCopy.deleteForEveryone,
-              detail: AlbumCopy.deleteForEveryoneNote),
-        ],
-      );
-      if (handOver == null || !mounted) return;
-      if (handOver) return _leaveAsOwner();
-    }
     final albumId = uuidToBytes(widget.album.id);
-    if (albumId == null || !mounted) return;
-    if (!await confirmSheet(
-      context,
-      key: 'album-delete',
-      title: AlbumCopy.deleteAlbumTitle,
-      body: AlbumCopy.deleteAlbumBody,
-      confirm: AlbumCopy.deleteForEveryone,
-      cancel: AlbumCopy.deleteCancel,
-    )) {
-      return;
-    }
+    if (albumId == null) return;
     // Leave at once, the shelf hides the album until the server answers
     _accessLost = true;
     appState.setDeleting(widget.album.id, true);
@@ -344,38 +353,29 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
     appState.setDeleting(widget.album.id, false);
   }
 
-  Future<void> _removeMember(AlbumMember m, {required bool invited}) async {
+  Future<void> _cancelInvite(AlbumMember m) async {
     final messenger = ScaffoldMessenger.of(context);
-    final removal = context.read<MemberRemovalCoordinator>();
-    if (!await confirmSheet(
-      context,
-      key: 'member-remove',
-      title: invited
-          ? AlbumCopy.cancelInviteTitle
-          : AlbumCopy.removeTitle(_memberName(m)),
-      body: invited ? AlbumCopy.cancelInviteBody : AlbumCopy.removeBody,
-      confirm: invited ? AlbumCopy.cancelInvite : AlbumCopy.remove,
-      cancel: AlbumCopy.deleteCancel,
-    )) {
-      return;
-    }
-    await _kick(m, removal, messenger);
+    if (!await confirmCancelInvite(context, albumTitle: _title)) return;
+    if (!mounted) return;
+    if (await _kick(m)) messenger.showSnackBar(_note(AlbumCopy.inviteCancelled));
   }
 
-  Future<void> _kick(AlbumMember m, MemberRemovalCoordinator removal,
-      ScaffoldMessengerState messenger) async {
+  Future<bool> _kick(AlbumMember m) async {
     final albumId = uuidToBytes(widget.album.id);
-    if (albumId == null) return;
+    if (albumId == null) return false;
+    final messenger = ScaffoldMessenger.of(context);
+    final removal = context.read<MemberRemovalCoordinator>();
     try {
       await removal.kick(
           albumId, base64.decode(base64.normalize(m.memberToken)));
     } on MemberRemovalException {
       messenger.showSnackBar(_note(AlbumCopy.removeFailed));
-      return;
+      return false;
     } catch (_) {
       // Revoked already, rotation recovery finishes the key change
     }
     if (mounted) await _loadMembers();
+    return true;
   }
 
   Future<void> _openPeople() async {
@@ -394,12 +394,15 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
             ? (p) async {
                 final m =
                     _members.where((m) => m.memberToken == p.id).firstOrNull;
-                if (m != null) await _removeMember(m, invited: true);
+                if (m != null) await _cancelInvite(m);
               }
             : null,
         note: _viewerIsAdmin
             ? AlbumCopy.ownerNote
             : 'Only the owner can add people.',
+        myFace: _face(widget.album.memberToken ?? '',
+            _resolvedNames()[widget.album.memberToken], 40),
+        iOwn: _viewerIsAdmin,
       ),
     ));
   }
@@ -407,55 +410,83 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
   Future<void> _openPerson(AlbumMember m) async {
     final album = ModalRoute.of(context);
     final messenger = ScaffoldMessenger.of(context);
-    final removal = context.read<MemberRemovalCoordinator>();
     void say(String text) => messenger.showSnackBar(_note(text));
-    final name = _resolvedNames()[m.memberToken];
-    // The owner can't be removed, they hand the album on or delete it
-    final canRemove = _viewerIsAdmin && m.role != 'admin';
-    final action = await showPersonSheet(
-      context,
-      face: _face(m.memberToken, name, 46),
-      name: name,
-      owner: m.role == 'admin',
-      canVerify: _peerIk(m) != null,
-      canRemove: canRemove,
-      canMakeOwner: _viewerIsAdmin && _successors.contains(m),
-    );
-    if (!mounted) return;
-    switch (action) {
-      case PersonAction.photos:
+    final names = _resolvedNames();
+    final name = _memberName(m);
+    final me = widget.album.memberToken;
+    final theirs = _visible.where((r) => r.uploaderToken == m.memberToken);
+    final cache = context.read<MediaCacheManager>();
+    PersonChoice? choice;
+    // The code opens over the person and closes back to them
+    while (true) {
+      choice = await showPersonPanel(
+        context,
+        album: widget.album,
+        albumTitle: _title,
+        name: name,
+        face: (size) => _face(m.memberToken, names[m.memberToken], size),
+        myFace: (size) => _face(me ?? '', me == null ? null : names[me], size),
+        owner: m.role == 'admin',
+        admin: _viewerIsAdmin,
+        canMakeOwner: _successors.contains(m),
+        trust: _peerIk(m) == null
+            ? null
+            : _trust[m.memberToken] ?? TrustState.unverified,
+        photos: [
+          for (final r in theirs.take(3))
+            EncryptedThumbnail(record: r, cache: cache),
+        ],
+        photoCount: theirs.length,
+      );
+      if (choice?.pick != PersonPick.security || !mounted) break;
+      await _openSafetyNumber(m);
+      if (!mounted) return;
+    }
+    if (choice == null || !mounted) return;
+
+    Future<bool> blockThem() => block(
+          context.read<SafetyApi>(),
+          context.read<SafetyStore>(),
+          albumId: widget.album.id,
+          memberToken: m.memberToken,
+          name: name,
+          say: say,
+        );
+
+    switch (choice.pick) {
+      case PersonPick.photos:
         Navigator.of(context).popUntil((r) => r == album);
         setState(() => _filterToken = m.memberToken);
-      case PersonAction.safetyNumber:
-        await _openSafetyNumber(m);
-      case PersonAction.report:
+      case PersonPick.security:
+        break;
+      case PersonPick.report:
         await reportPerson(context,
             albumId: widget.album.id,
             memberToken: m.memberToken,
-            name: name,
+            draft: choice.report!,
             say: say);
-      case PersonAction.block:
-        final then = await blockPerson(context,
-            albumId: widget.album.id,
-            memberToken: m.memberToken,
-            name: name,
-            canRemove: canRemove,
-            say: say);
-        if (!mounted) return;
-        switch (then) {
-          case BlockChoice.andRemove:
-            await _kick(m, removal, messenger);
-          case BlockChoice.andLeave:
-            await _leave();
-          case BlockChoice.blockOnly || null:
-            break;
+      case PersonPick.block:
+        if (await blockThem()) say(SafetyCopy.blocked(name));
+      case PersonPick.blockAndRemove:
+        if (await blockThem() && mounted && await _kick(m)) {
+          say(AlbumCopy.blockedRemoved(name));
         }
-      case PersonAction.makeOwner:
+      case PersonPick.blockAndLeave:
+        final deletePhotos = await askLeave(context,
+            title: _title,
+            yours: _yours(),
+            blockName: name,
+            deleteByDefault: context.read<AppState>().deleteMediaOnLeave);
+        if (deletePhotos == null || !mounted) return;
+        if (await blockThem() && mounted) {
+          // People may be open over the album, and must go with it
+          Navigator.of(context).popUntil((r) => r == album);
+          await _leaveNow(deletePhotos, said: AlbumCopy.blockedLeft(name));
+        }
+      case PersonPick.owner:
         await _makeOwner(m);
-      case PersonAction.remove:
-        await _removeMember(m, invited: false);
-      case null:
-        break;
+      case PersonPick.remove:
+        if (await _kick(m)) say(AlbumCopy.removed(name));
     }
   }
 
@@ -494,7 +525,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
   Future<void> _rename() async {
     final messenger = ScaffoldMessenger.of(context);
     final done = await renameAlbum(context,
-        albumId: widget.album.id, albumService: widget.albumService);
+        album: widget.album, albumService: widget.albumService);
     if (done == false) messenger.showSnackBar(_note(AlbumCopy.renameFailed));
   }
 
@@ -554,6 +585,9 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
       uploaderFace: _face(record.uploaderToken, resolved, 20),
       isOwner: record.uploaderToken == widget.album.memberToken,
       onDelete: () => _deleteMedia(record),
+      albumTitle: _title,
+      onOpen: (details) => _openViewer(record, details: details),
+      onReport: () => _reportFromViewer(record),
       aspectRatio: preview.aspectRatio,
       previewBuilder: (_) => Image.memory(
         preview.bytes,
@@ -596,7 +630,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
         .firstOrNull;
   }
 
-  Future<void> _openViewer(MediaRecord record) async {
+  Future<void> _openViewer(MediaRecord record, {bool details = false}) async {
     final records = _shown;
     final index = records.indexWhere((r) => r.id == record.id);
     if (index < 0) return;
@@ -604,6 +638,8 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
       builder: (_) => PhotoViewerScreen(
         records: records,
         initialIndex: index,
+        albumTitle: _title,
+        startDetails: details,
         cache: context.read<MediaCacheManager>(),
         nameOf: _uploaderName,
         faceOf: (token, size) => _face(token, _uploaderName(token), size),
@@ -616,7 +652,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
 
   Future<bool> _deleteFromViewer(MediaRecord record) => _deletePhoto(record);
 
-  Future<void> _reportFromViewer(MediaRecord record) {
+  Future<bool> _reportFromViewer(MediaRecord record) {
     final messenger = ScaffoldMessenger.of(context);
     return reportPhoto(context, record,
         say: (text) => messenger.showSnackBar(_note(text)));
@@ -646,13 +682,12 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
 
   // Others' photos in the selection are skipped, never sent to the server
   Future<void> _deleteSelected(List<MediaRecord> mine, int count) async {
-    final ok = await confirmSheet(
+    final ok = await askDeletePhotos(
       context,
       key: 'select-delete',
-      title: AlbumCopy.deleteManyTitle(count, mine.length),
-      body: AlbumCopy.deleteManyBody(count, mine.length),
-      confirm: AlbumCopy.deleteForEveryone,
-      cancel: AlbumCopy.deleteCancel,
+      album: _title,
+      photos: mine,
+      kept: count - mine.length,
     );
     if (!ok || !mounted) return;
     _selection.end();
@@ -935,33 +970,25 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
     if (!mounted) return;
 
     Future<void>? verifying;
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Warm.ground,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
-      builder: (_) => SafetyNumberSheet(
-        displayName: _memberName(m),
-        digits: digits,
-        state: state,
-        subtitle: _appState?.albumDisplayName(widget.album.id),
-        face: _face(m.memberToken, _resolvedNames()[m.memberToken], 46),
-        // Bind verification to the displayed key even if the roster changes
-        onVerify: () {
-          verifying = () async {
-            try {
-              await trust.markVerified(
-                  albumId: albumIdBytes,
-                  memberToken: m.memberToken,
-                  peerIkPub: ik);
-            } on VerificationNotSaved {
-              // Session trust survives, but a restart restores the alarm
-            }
-            await _reconcileTrust(_members);
-          }();
-        },
-      ),
+    await showSecurityCode(
+      context,
+      name: _memberName(m),
+      digits: digits,
+      state: state,
+      subtitle: _appState?.albumDisplayName(widget.album.id),
+      face: _face(m.memberToken, _resolvedNames()[m.memberToken], 46),
+      // Bind verification to the displayed key even if the roster changes
+      onVerify: () {
+        verifying = () async {
+          try {
+            await trust.markVerified(
+                albumId: albumIdBytes, memberToken: m.memberToken, peerIkPub: ik);
+          } on VerificationNotSaved {
+            // Session trust survives, but a restart restores the alarm
+          }
+          await _reconcileTrust(_members);
+        }();
+      },
     );
     // The sheet closes before its verification writes finish
     await verifying?.catchError((_) {});
@@ -997,27 +1024,21 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
         await trust.safetyNumber(albumId: albumIdBytes, peerIkPub: ik);
     if (!mounted) return;
 
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Warm.ground,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (_) => SafetyNumberSheet(
-        displayName: name ?? 'this member',
-        digits: digits,
-        state: TrustState.changed,
-        onVerify: () async {
-          try {
-            await trust.markVerified(
-                albumId: albumIdBytes, memberToken: tokenB64, peerIkPub: ik);
-          } on VerificationNotSaved {
-            // Session only; a restart restores the alarm
-          }
-          // Verification permits a retry but only a successful install clears the block
-          await _retryKeySync();
-        },
-      ),
+    await showSecurityCode(
+      context,
+      name: name ?? 'this member',
+      digits: digits,
+      state: TrustState.changed,
+      onVerify: () async {
+        try {
+          await trust.markVerified(
+              albumId: albumIdBytes, memberToken: tokenB64, peerIkPub: ik);
+        } on VerificationNotSaved {
+          // Session only, a restart restores the alarm
+        }
+        // Verification permits a retry but only a successful install clears the block
+        await _retryKeySync();
+      },
     );
   }
 
@@ -1452,6 +1473,16 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
                       onPeek: _openPeek,
                       onOpen: _openViewer,
                       selection: _selection,
+                      empty: _filterToken == null
+                          ? FirstPhoto(
+                              onAdd: (syncing || keyBlock != null)
+                                  ? null
+                                  : _pickAndUpload,
+                              onInvite: _isOwner ? _openAddMember : null)
+                          : FilterEmpty(
+                              name: _uploaderName(_filterToken!),
+                              onClear: () =>
+                                  setState(() => _filterToken = null)),
                     );
                   },
                 ),
@@ -1466,6 +1497,12 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
             builder: (context, _) {
               if (!_selection.active) {
                 return AlbumFoot(
+                  // The first photo has its own button
+                  showAdd: shown.isNotEmpty ||
+                      context
+                          .watch<UploadQueueModel>()
+                          .overlaysFor(widget.album.id)
+                          .isNotEmpty,
                   onAdd: (syncing || keyBlock != null) ? null : _pickAndUpload,
                   pill: UploadPill(
                       albumId: widget.album.id,
