@@ -102,7 +102,7 @@ void main() {
     await tester.pump(Duration.zero);
     await tester.pump();
 
-    expect(find.text('2/3'), findsOneWidget);
+    expect(find.text('1 of 3'), findsOneWidget);
     uploader.holdReserve!.complete();
   });
 
@@ -115,7 +115,7 @@ void main() {
     await tester.pump(Duration.zero);
     await pump(tester);
 
-    expect(find.text('2 didn’t send'), findsOneWidget);
+    expect(find.text('2 to retry'), findsOneWidget);
   });
 
   // Replacements picked from another album's screen would reach other people

@@ -1,12 +1,11 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:miuchio/e2ee/identity_trust.dart';
 import 'package:miuchio/ui/album/member_avatars.dart';
 import 'package:miuchio/ui/theme/warm_tokens.dart';
-import 'package:miuchio/ui/widgets/foot_bar.dart';
+import 'package:miuchio/ui/widgets/count_filter.dart';
 import 'package:miuchio/ui/widgets/page_bar.dart';
+import 'package:miuchio/ui/widgets/pressable_scale.dart';
 import 'package:miuchio/ui/widgets/warm_button.dart';
 
 class PersonEntry {
@@ -41,6 +40,9 @@ class PeopleScreen extends StatefulWidget {
   // Null leaves invited rows inert
   final Future<void> Function(PersonEntry entry)? onOpenInvited;
   final String? note;
+  // Inside an album you lead the list, owner or not
+  final Widget? myFace;
+  final bool iOwn;
 
   const PeopleScreen({
     super.key,
@@ -51,6 +53,8 @@ class PeopleScreen extends StatefulWidget {
     this.onAdd,
     this.onOpenInvited,
     this.note,
+    this.myFace,
+    this.iOwn = false,
   });
 
   @override
@@ -62,6 +66,7 @@ class _PeopleScreenState extends State<PeopleScreen> {
   bool _failed = false;
   // Just verified: their row lands in Verified and its check pops in
   Set<String> _fresh = const {};
+  bool _onlyVerified = false;
   final ScrollController _scroll = ScrollController();
 
   static const _sections = [
@@ -134,6 +139,7 @@ class _PeopleScreenState extends State<PeopleScreen> {
     final joined = people?.where((p) => !p.invited).toList() ?? const [];
     final done = joined.where((p) => p.trust == TrustState.verified).length;
     final invited = people?.where((p) => p.invited).toList() ?? const [];
+    final mine = widget.myFace != null;
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: Warm.overlayOnGround,
       child: Scaffold(
@@ -155,37 +161,49 @@ class _PeopleScreenState extends State<PeopleScreen> {
                     Warm.pagePad - 8, 18, Warm.pagePad - 8, 0),
                 sliver: SliverList.list(children: [
                   Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    padding: const EdgeInsets.fromLTRB(8, 22, 8, 10),
                     child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Row(
                           children: [
                             Expanded(
                                 child:
                                     Text(widget.title, style: Warm.pageTitle)),
-                            const SizedBox(width: 16),
-                            if (people != null)
-                              _VerifiedRing(done: done, total: joined.length),
+                            if (widget.onAdd != null) ...[
+                              const SizedBox(width: 16),
+                              _Invite(onTap: _add),
+                            ],
                           ],
                         ),
                         const SizedBox(height: 6),
-                        Text(
-                          people == null
-                              ? widget.subtitle
-                              : '${widget.subtitle} · $done of '
-                                  '${joined.length} verified',
-                          style: Warm.rowValue,
-                        ),
+                        Text(widget.subtitle, style: Warm.ppSub),
+                        if (people != null)
+                          CountFilter(
+                            label: 'People',
+                            total: joined.length + (mine ? 1 : 0),
+                            subset: 'Verified',
+                            count: done,
+                            filtered: _onlyVerified,
+                            onChanged: (v) => setState(() => _onlyVerified = v),
+                          ),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 10),
-                  if (widget.onAdd != null)
+                  if (mine && !_onlyVerified && people != null)
                     _Row(
-                      face: MakeButton(size: 40, onTap: _add),
-                      name: 'Add someone',
-                      onTap: _add,
+                      face: widget.myFace!,
+                      name: 'You',
+                      owner: widget.iOwn,
+                    ),
+                  if (_onlyVerified)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(8, 6, 8, 13),
+                      child: Text(
+                          done > 0
+                              ? 'People whose security codes you’ve verified.'
+                              : 'No verified people yet.',
+                          style: Warm.ppFilterNote),
                     ),
                   if (_failed)
                     Padding(
@@ -216,16 +234,18 @@ class _PeopleScreenState extends State<PeopleScreen> {
               ),
               if (!_failed && people != null)
                 for (final (trust, label) in _sections)
-                  if (joined.any((p) => p.trust == trust))
+                  if (joined.any((p) => p.trust == trust) &&
+                      (!_onlyVerified || trust == TrustState.verified))
                     _section(trust, label,
-                        joined.where((p) => p.trust == trust).toList()),
+                        joined.where((p) => p.trust == trust).toList(),
+                        labelled: !_onlyVerified),
+              if (!_failed && !_onlyVerified && invited.isNotEmpty)
+                _section(null, 'Pending invites', invited),
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(
                     Warm.pagePad - 8, 0, Warm.pagePad - 8, 56),
                 sliver: SliverList.list(children: [
-                  if (!_failed)
-                    for (final p in invited) _person(p),
-                  if (widget.note != null)
+                  if (widget.note != null && !_onlyVerified)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(8, 14, 8, 0),
                       child: Text(widget.note!, style: Warm.pageSoft),
@@ -239,7 +259,8 @@ class _PeopleScreenState extends State<PeopleScreen> {
     );
   }
 
-  Widget _section(TrustState trust, String label, List<PersonEntry> rows) {
+  Widget _section(TrustState? trust, String label, List<PersonEntry> rows,
+      {bool labelled = true}) {
     final alarm = trust == TrustState.changed;
     final style = Warm.sectionLabel.copyWith(
       fontWeight: FontWeight.w600,
@@ -247,19 +268,21 @@ class _PeopleScreenState extends State<PeopleScreen> {
       color: alarm ? Warm.warn : Warm.inkFaint,
     );
     return SliverMainAxisGroup(slivers: [
-      const SliverToBoxAdapter(child: SizedBox(height: 14)),
-      PinnedLabel(
-        padding: const EdgeInsets.fromLTRB(Warm.pagePad, 12, Warm.pagePad, 8),
-        child: Row(
-          children: [
-            Expanded(child: Text(label.toUpperCase(), style: style)),
-            Text('${rows.length}',
-                style: style.copyWith(
-                    letterSpacing: 0,
-                    fontFeatures: const [FontFeature.tabularFigures()])),
-          ],
+      if (labelled) ...[
+        const SliverToBoxAdapter(child: SizedBox(height: 14)),
+        PinnedLabel(
+          padding: const EdgeInsets.fromLTRB(Warm.pagePad, 12, Warm.pagePad, 8),
+          child: Row(
+            children: [
+              Expanded(child: Text(label.toUpperCase(), style: style)),
+              Text('${rows.length}',
+                  style: style.copyWith(
+                      letterSpacing: 0,
+                      fontFeatures: const [FontFeature.tabularFigures()])),
+            ],
+          ),
         ),
-      ),
+      ],
       SliverPadding(
         padding:
             const EdgeInsets.fromLTRB(Warm.pagePad - 8, 2, Warm.pagePad - 8, 0),
@@ -382,11 +405,10 @@ class _OwnerTag extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
         decoration: BoxDecoration(
-          color: Warm.inkGhost,
+          color: const Color(0xFFEAE3D9),
           borderRadius: BorderRadius.circular(8),
         ),
-        child: Text('OWNER',
-            style: Warm.sectionLabel.copyWith(letterSpacing: 0.3)),
+        child: Text('OWNER', style: Warm.ppOwner),
       );
 }
 
@@ -440,70 +462,26 @@ class _CheckPop extends StatelessWidget {
   }
 }
 
-class _VerifiedRing extends StatelessWidget {
-  final int done;
-  final int total;
+// Invite, the one filled button on the page
+class _Invite extends StatelessWidget {
+  final VoidCallback onTap;
 
-  const _VerifiedRing({required this.done, required this.total});
+  const _Invite({required this.onTap});
 
   @override
-  Widget build(BuildContext context) {
-    final share = total == 0 ? 0.0 : done / total;
-    return Semantics(
-      label: '$done of $total verified',
-      excludeSemantics: true,
-      child: SizedBox(
-        width: 44,
-        height: 44,
-        child: TweenAnimationBuilder<double>(
-          tween: Tween(begin: 0, end: share),
-          duration: const Duration(milliseconds: 1100),
-          curve: const Interval(0.18, 1, curve: Warm.easeOut),
-          builder: (context, v, child) => CustomPaint(
-            painter: _RingPainter(v),
-            child: child,
+  Widget build(BuildContext context) => PressableScale(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(12, 10, 15, 10),
+          decoration: BoxDecoration(
+            color: Warm.cta,
+            borderRadius: BorderRadius.circular(22),
           ),
-          child: Center(
-            child: Text('$done',
-                style: Warm.rowValue.copyWith(
-                    fontWeight: FontWeight.w600,
-                    fontVariations: const [FontVariation('wght', 650)],
-                    color: Warm.ink,
-                    fontFeatures: const [FontFeature.tabularFigures()])),
-          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            const Icon(Icons.add_rounded, size: 17, color: Warm.ctaInk),
+            const SizedBox(width: 4),
+            Text('Invite', style: Warm.ppInvite),
+          ]),
         ),
-      ),
-    );
-  }
-}
-
-class _RingPainter extends CustomPainter {
-  final double share;
-
-  const _RingPainter(this.share);
-
-  static const double _radius = 19;
-  static const double _stroke = 3;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect =
-        Rect.fromCircle(center: size.center(Offset.zero), radius: _radius);
-    final paint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = _stroke;
-    canvas.drawCircle(rect.center, _radius, paint..color = Warm.inkGhost);
-    if (share <= 0) return;
-    canvas.drawArc(
-        rect,
-        -math.pi / 2,
-        2 * math.pi * share,
-        false,
-        paint
-          ..color = Warm.cocoa
-          ..strokeCap = StrokeCap.round);
-  }
-
-  @override
-  bool shouldRepaint(_RingPainter old) => old.share != share;
+      );
 }

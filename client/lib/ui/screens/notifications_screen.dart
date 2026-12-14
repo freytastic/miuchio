@@ -13,11 +13,9 @@ import 'package:miuchio/domain/activity/activity_sync.dart';
 import 'package:miuchio/e2ee/identity_trust.dart';
 import 'package:miuchio/ui/activity/activity_copy.dart';
 import 'package:miuchio/ui/activity/activity_screen.dart';
+import 'package:miuchio/ui/people/security_code.dart';
 import 'package:miuchio/ui/providers/app_state.dart';
-import 'package:miuchio/ui/shelf/shelf_data.dart';
-import 'package:miuchio/ui/theme/warm_tokens.dart';
 import 'package:miuchio/ui/widgets/encrypted_thumbnail.dart';
-import 'package:miuchio/ui/widgets/safety_number_sheet.dart';
 
 class NotificationsScreen extends StatelessWidget {
   const NotificationsScreen({super.key});
@@ -29,7 +27,6 @@ class NotificationsScreen extends StatelessWidget {
     final trust = context.read<IdentityTrust>();
     final sync = context.read<ActivitySync>();
     final safety = context.watch<SafetyStore>();
-    final covers = context.watch<ShelfCovers?>();
     final names = ActivityNames(
       memberName: (albumId, token) =>
           state.memberDisplayName(albumId, token) ?? 'Someone',
@@ -38,6 +35,9 @@ class NotificationsScreen extends StatelessWidget {
 
     return ActivityScreen(
       store: store,
+      shelf: (albumId) => state.albums.any((a) => a.id == albumId)
+          ? !safety.accepted(albumId)
+          : null,
       refresh: () async {
         await sync.flush();
         await _settleVerified(store, trust);
@@ -49,14 +49,6 @@ class NotificationsScreen extends StatelessWidget {
               cache: context.read<MediaCacheManager>(),
             )
           : const SizedBox.expand(),
-      albumPhoto: (albumId) {
-        final album = state.albums.where((a) => a.id == albumId).firstOrNull;
-        if (album == null || covers == null || !safety.accepted(albumId)) {
-          return null;
-        }
-        covers.ensureCover(albumId, album.previewMedia);
-        return covers.bytes(albumId, 0);
-      },
       names: names,
       onOpenAlbum: (albumId) => Navigator.of(context).pop(albumId),
       onCompare: (e) => _compare(context, e, names, store, trust),
@@ -83,29 +75,24 @@ class NotificationsScreen extends StatelessWidget {
     if (!context.mounted) return;
 
     Future<void>? verifying;
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Warm.ground,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (_) => SafetyNumberSheet(
-        displayName: names.memberName(e.albumId, e.peerToken),
-        digits: digits,
-        state: TrustState.changed,
-        onVerify: () {
-          verifying = () async {
-            try {
-              await trust.markVerified(
-                  albumId: album, memberToken: e.peerToken, peerIkPub: ik);
-            } on VerificationNotSaved {
-              // The album alarms again after a restart, so no "it matched"
-              return;
-            }
-            await store.resolveVerified(e);
-          }();
-        },
-      ),
+    await showSecurityCode(
+      context,
+      name: names.memberName(e.albumId, e.peerToken),
+      digits: digits,
+      state: TrustState.changed,
+      subtitle: names.albumTitle(e.albumId),
+      onVerify: () {
+        verifying = () async {
+          try {
+            await trust.markVerified(
+                albumId: album, memberToken: e.peerToken, peerIkPub: ik);
+          } on VerificationNotSaved {
+            // The album alarms again after a restart, so no "it matched"
+            return;
+          }
+          await store.resolveVerified(e);
+        }();
+      },
     );
     // The sheet closes before its verification writes finish
     await verifying?.catchError((_) {});

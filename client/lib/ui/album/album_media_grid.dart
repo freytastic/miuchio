@@ -39,6 +39,8 @@ class AlbumMediaGrid extends StatelessWidget {
       ImageProvider onScreen) onPeek;
   final void Function(MediaRecord record) onOpen;
   final PhotoSelection selection;
+  // The first photo ask, or the filter's own empty line
+  final Widget empty;
 
   const AlbumMediaGrid({
     super.key,
@@ -51,6 +53,7 @@ class AlbumMediaGrid extends StatelessWidget {
     required this.onPeek,
     required this.onOpen,
     required this.selection,
+    required this.empty,
   });
 
   @override
@@ -65,7 +68,7 @@ class AlbumMediaGrid extends StatelessWidget {
           AlbumFeedState.staleOffline => _MediaUnavailable(onRetry: onRetry),
           AlbumFeedState.confirmedEmpty ||
           AlbumFeedState.showingCached =>
-            const _MediaEmpty(),
+            Align(alignment: Alignment.topCenter, child: empty),
         },
       );
     }
@@ -415,32 +418,6 @@ class _MediaUnavailable extends StatelessWidget {
           const SizedBox(height: 8),
           TextButton(
               onPressed: () => onRetry(), child: const Text('Try again')),
-        ],
-      ),
-    );
-  }
-}
-
-class _MediaEmpty extends StatelessWidget {
-  const _MediaEmpty();
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.photo_library_outlined,
-              size: 48, color: Warm.inkFaint),
-          const SizedBox(height: 12),
-          const Text('No photos yet',
-              style: TextStyle(
-                  color: Warm.inkSoft,
-                  fontSize: 16,
-                  fontWeight: FontWeight.w500)),
-          const SizedBox(height: 4),
-          const Text('Tap + to add up to 30 photos at a time',
-              style: TextStyle(color: Warm.inkFaint, fontSize: 13)),
         ],
       ),
     );

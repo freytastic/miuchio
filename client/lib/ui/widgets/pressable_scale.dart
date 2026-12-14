@@ -7,12 +7,18 @@ class PressableScale extends StatefulWidget {
   final Widget child;
   final VoidCallback? onTap;
   final bool haptic;
+  final double scale;
+  final Duration duration;
+  final Curve curve;
 
   const PressableScale({
     super.key,
     required this.child,
     required this.onTap,
     this.haptic = false,
+    this.scale = Warm.pressScale,
+    this.duration = Warm.quick,
+    this.curve = Warm.easeOut,
   });
 
   @override
@@ -43,9 +49,9 @@ class _PressableScaleState extends State<PressableScale> {
             }
           : null,
       child: AnimatedScale(
-        scale: _pressed ? Warm.pressScale : 1,
-        duration: Warm.quick,
-        curve: Warm.easeOut,
+        scale: _pressed ? widget.scale : 1,
+        duration: widget.duration,
+        curve: widget.curve,
         child: widget.child,
       ),
     );

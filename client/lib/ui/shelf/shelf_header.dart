@@ -1,44 +1,5 @@
 part of 'shelf_screen.dart';
 
-class _Header extends StatelessWidget {
-  final ShelfView view;
-  final ValueChanged<ShelfView> onSetView;
-  final VoidCallback? onOpenProfile;
-
-  const _Header(
-      {required this.view,
-      required this.onSetView,
-      required this.onOpenProfile});
-
-  @override
-  Widget build(BuildContext context) {
-    final name = context.select((AppState s) => s.profileName);
-    final initial = name.trim().isEmpty ? '' : name.trim()[0].toUpperCase();
-    final photo = context.select<OwnAvatarStore?, Uint8List?>(
-        (o) => o?.state == OwnAvatarState.set ? o?.jpeg : null);
-
-    return Padding(
-      // Keep the 48px target centred on the previous 38px header row
-      padding: const EdgeInsets.fromLTRB(Warm.pagePad, 21, Warm.pagePad, 0),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          GestureDetector(
-            onTap: onOpenProfile,
-            child: FaceCircle(
-              size: 34,
-              color: photo == null ? Warm.orbPeach : Colors.transparent,
-              photo: photo,
-              child: Text(initial, style: Warm.avatarInitial),
-            ),
-          ),
-          _ViewPicker(view: view, onSelect: onSetView),
-        ],
-      ),
-    );
-  }
-}
-
 class _ViewPicker extends StatefulWidget {
   final ShelfView view;
   final ValueChanged<ShelfView> onSelect;
@@ -121,7 +82,6 @@ class _ViewPickerState extends State<_ViewPicker>
             onTapDown: (_) => _press(true),
             onTapUp: (_) => _press(false),
             onTapCancel: () => _press(false),
-            // 48 to tap around the avatar sized 38
             child: SizedBox(
               width: 48,
               height: 48,
@@ -176,37 +136,53 @@ class _LayoutGlyph extends CustomPainter {
 
 class _Say extends StatelessWidget {
   final Headline headline;
+  final ShelfView view;
+  final ValueChanged<ShelfView> onSetView;
 
-  const _Say({required this.headline});
+  const _Say(
+      {required this.headline, required this.view, required this.onSetView});
 
-  static const double top = 20;
-  static const double gap = 9;
+  static const double top = 40;
+  static const double gap = 7;
+  // Room kept on the right for the view glyph
+  static const double toggle = 48;
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(Warm.pagePad, top, Warm.pagePad, 0),
-      child: AnimatedSwitcher(
-        duration: Warm.crossfade,
-        switchInCurve: Warm.easeSoft,
-        switchOutCurve: const FlippedCurve(Warm.easeSoft),
-        layoutBuilder: (current, previous) => Stack(
-          alignment: Alignment.topLeft,
-          children: [...previous, if (current != null) current],
+    return Stack(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+              Warm.pagePad, top, Warm.pagePad + toggle, 0),
+          child: AnimatedSwitcher(
+            duration: Warm.crossfade,
+            switchInCurve: Warm.easeSoft,
+            switchOutCurve: const FlippedCurve(Warm.easeSoft),
+            layoutBuilder: (current, previous) => Stack(
+              alignment: Alignment.topLeft,
+              children: [...previous, if (current != null) current],
+            ),
+            child: Column(
+              key: ValueKey('${headline.title}|${headline.sub}'),
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(headline.title, style: Warm.h1),
+                if (headline.sub.isNotEmpty) ...[
+                  const SizedBox(height: gap),
+                  Text(headline.sub, style: Warm.sub),
+                ],
+              ],
+            ),
+          ),
         ),
-        child: Column(
-          key: ValueKey('${headline.title}|${headline.sub}'),
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(headline.title, style: Warm.h1),
-            if (headline.sub.isNotEmpty) ...[
-              const SizedBox(height: gap),
-              Text(headline.sub, style: Warm.sub),
-            ],
-          ],
+        // Centred on the headline's first 32 line
+        Positioned(
+          top: top + 16 - 24,
+          right: Warm.pagePad,
+          child: _ViewPicker(view: view, onSelect: onSetView),
         ),
-      ),
+      ],
     );
   }
 }

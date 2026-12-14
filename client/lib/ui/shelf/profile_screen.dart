@@ -24,6 +24,7 @@ import 'package:miuchio/e2ee/identity_trust.dart';
 import 'package:miuchio/ui/shelf/avatar_crop_screen.dart';
 import 'package:miuchio/ui/shelf/safety_summary.dart';
 import 'package:miuchio/ui/providers/app_state.dart';
+import 'package:miuchio/ui/album/album_panels.dart';
 import 'package:miuchio/ui/album/safety_copy.dart';
 import 'package:miuchio/ui/backup/backup_copy.dart';
 import 'package:miuchio/ui/backup/backup_page.dart';
@@ -31,17 +32,16 @@ import 'package:miuchio/ui/settings/blocked_page.dart';
 import 'package:miuchio/ui/settings/delete_account_screen.dart';
 import 'package:miuchio/ui/settings/debug_log_copy.dart';
 import 'package:miuchio/ui/settings/debug_log_page.dart';
-import 'package:miuchio/ui/settings/settings_page.dart';
+import 'package:miuchio/ui/settings/leaving_page.dart';
+import 'package:miuchio/ui/settings/storage_page.dart';
+import 'package:miuchio/ui/settings/storage_tally.dart';
 import 'package:miuchio/ui/theme/warm_tokens.dart';
 import 'package:miuchio/ui/widgets/external_link.dart';
 import 'package:miuchio/ui/widgets/grouped_list.dart';
 import 'package:miuchio/ui/widgets/miuchio_mark.dart';
 import 'package:miuchio/ui/widgets/page_bar.dart';
-import 'package:miuchio/ui/widgets/pressable_scale.dart';
 import 'package:miuchio/ui/widgets/print_card.dart';
 import 'package:miuchio/ui/widgets/upload_copy.dart';
-import 'package:miuchio/ui/widgets/warm_button.dart';
-import 'package:miuchio/ui/widgets/warm_field.dart';
 
 part 'profile_sheets.dart';
 
@@ -98,16 +98,37 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   // Your space on the server, as the Storage page leads with
   Future<void> _loadStored() async {
-    final account = await UserService().getStorage();
+    final state = context.read<AppState>();
+    final tally = StorageTally.instance;
+    _stored = tally.cachedAccount(state.userId)?.used;
+    final known = tally
+        .cachedSplit(state.userId, state.albums)
+        .fold<int>(0, (n, a) => n + a.bytes);
+    final account = await tally.account(state.userId, known, UserService());
     if (mounted && account != null) setState(() => _stored = account.used);
   }
 
   Future<void> _editName() async {
     final state = context.read<AppState>();
-    final name = await _NameSheet.show(context, state.profileName);
+    final current = state.profileName.trim();
+    final name = await askName(
+      context,
+      title: current.isEmpty ? ProfileCopy.addName : ProfileCopy.editName,
+      current: current,
+      hint: ProfileCopy.nameHint,
+      limit: ProfileCopy.nameMax,
+      autofill: const [AutofillHints.name],
+      preview: _NamePrint(photo: _ownPhoto()),
+      note: const _NameNote(),
+    );
     if (name == null || !mounted || name == state.profileName) return;
     state.setProfileName(name);
     _publishName(name);
+  }
+
+  Uint8List? _ownPhoto() {
+    final own = context.read<OwnAvatarStore?>();
+    return own?.state == OwnAvatarState.set ? own?.jpeg : null;
   }
 
   void _publishName(String name) {
@@ -127,23 +148,31 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Future<void> _editPhoto(Uint8List? photo) async {
+    if (photo == null) return _pickPhoto();
     final choice = await _PhotoSheet.show(context, photo: photo);
     if (!mounted) return;
     switch (choice) {
+      case _PhotoChoice.edit:
+        await _frame(photo);
       case _PhotoChoice.pick:
         await _pickPhoto();
       case _PhotoChoice.remove:
-        await _removePhoto();
+        if (await _confirmRemovePhoto(context, photo)) await _removePhoto();
       case null:
         break;
     }
   }
 
+  void _say(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(text),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(milliseconds: 1800),
+      ));
+
   // The photo is cleaned of metadata before the crop screen ever shows it
   Future<void> _pickPhoto() async {
     final own = context.read<OwnAvatarStore?>();
     if (own == null || _preparing) return;
-    final messenger = ScaffoldMessenger.of(context);
     final picked = await ImagePicker().pickImage(source: ImageSource.gallery);
     if (picked == null || !mounted) return;
     setState(() => _preparing = true);
@@ -152,27 +181,34 @@ class _ProfileScreenState extends State<ProfileScreen> {
       clean = await AvatarImage.prepare(await picked.readAsBytes(),
           transcode: platformImageTranscoder);
     } catch (_) {
-      messenger.showSnackBar(const SnackBar(
-        content: Text("This photo couldn't be used. Try another one."),
-        behavior: SnackBarBehavior.floating,
-      ));
+      _say(ProfileCopy.cantOpen);
     } finally {
       unawaited(pickerCacheRoots()
           .then((roots) => discardPickedFile(picked.path, roots)));
       if (mounted) setState(() => _preparing = false);
     }
     if (clean == null || !mounted) return;
-    final jpeg = await AvatarCropScreen.show(context, clean);
+    await _frame(clean);
+  }
+
+  Future<void> _frame(Uint8List source) async {
+    final own = context.read<OwnAvatarStore?>();
+    if (own == null) return;
+    final jpeg = await AvatarCropScreen.show(context, source);
     if (jpeg == null || !mounted) return;
     await own.set(jpeg);
-    if (mounted) unawaited(context.read<AvatarPublisher?>()?.sync());
+    if (!mounted) return;
+    _say(ProfileCopy.updated);
+    unawaited(context.read<AvatarPublisher?>()?.sync());
   }
 
   Future<void> _removePhoto() async {
     final own = context.read<OwnAvatarStore?>();
     if (own == null) return;
     await own.remove();
-    if (mounted) unawaited(context.read<AvatarPublisher?>()?.sync());
+    if (!mounted) return;
+    _say(ProfileCopy.removed);
+    unawaited(context.read<AvatarPublisher?>()?.sync());
   }
 
   BackupWriter? get _backup => context.read<BackupWriter?>();
@@ -407,7 +443,7 @@ class _You extends StatelessWidget {
                       children: [
                         Flexible(
                           child: Text(
-                            empty ? 'Add your name' : name,
+                            empty ? ProfileCopy.addName : name,
                             style: empty
                                 ? Warm.printName.copyWith(color: Warm.inkFaint)
                                 : Warm.printName,
@@ -505,6 +541,82 @@ class _CameraBadge extends StatelessWidget {
           : const Icon(Icons.photo_camera_outlined, size: 14, color: Warm.ink),
     );
   }
+}
+
+// You as a small print beside the name field
+class _NamePrint extends StatelessWidget {
+  final Uint8List? photo;
+
+  const _NamePrint({required this.photo});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(left: 3),
+        child: Transform.rotate(
+          angle: -4 * math.pi / 180,
+          child: Container(
+            width: 66,
+            height: 66 * 372 / 300,
+            padding: const EdgeInsets.fromLTRB(4.4, 4.4, 4.4, 0),
+            alignment: Alignment.topCenter,
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFFDF8),
+              borderRadius: BorderRadius.circular(4),
+              boxShadow: const [
+                BoxShadow(
+                    color: Color(0x1C25170D),
+                    blurRadius: 2,
+                    offset: Offset(0, 1)),
+                BoxShadow(
+                    color: Color(0x2225170D),
+                    blurRadius: 15,
+                    offset: Offset(0, 5)),
+              ],
+            ),
+            child: AspectRatio(
+              aspectRatio: 260 / 278,
+              child: ClipRect(
+                child: photo == null
+                    ? const DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [Color(0xFFF8F3EA), Color(0xFFEFE9DD)],
+                          ),
+                        ),
+                        child: _NoFace(),
+                      )
+                    : Image.memory(photo!,
+                        fit: BoxFit.cover,
+                        gaplessPlayback: true,
+                        errorBuilder: (_, __, ___) => const _NoFace()),
+              ),
+            ),
+          ),
+        ),
+      );
+}
+
+class _NameNote extends StatelessWidget {
+  const _NameNote();
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 18),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(Icons.lock_outline_rounded,
+                size: 14, color: Warm.axMuted),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(ProfileCopy.nameNote,
+                  style: Warm.axBody.copyWith(fontSize: 12.5)),
+            ),
+          ],
+        ),
+      );
 }
 
 class _NoFace extends StatelessWidget {

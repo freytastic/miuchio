@@ -217,8 +217,6 @@ abstract class Warm {
   static TextStyle get metaNew => _t(12.5, 620, color: warn);
   static TextStyle get faceInitial => _t(10, 640, color: Color(0x9E1C1917));
   static TextStyle get faceMore => _t(11, 560, color: inkFaint);
-  static TextStyle get tab =>
-      _t(13, 560, letterSpacing: 0.052, color: inkFaint);
   static TextStyle get avatarInitial => _t(14, 600, color: inkSoft);
 
   // Album day sections
@@ -229,33 +227,173 @@ abstract class Warm {
   // Shelf view picker
   static TextStyle get viewSaid => _t(12.5, 560, color: inkFaint);
 
-  // Activity uses a darker lower stone gradient than the app wide token
-  static const LinearGradient acStoneFill = LinearGradient(
+  // Floating panels
+  static const Color panel = Color(0xFFFDFAF5);
+  static const Color axMuted = Color(0xFF736960);
+  static const Color axLine = Color(0xFFE6DFD5);
+  static const Color axDanger = Color(0xFFA43C2B);
+  static TextStyle get axBase => _t(14, 450, letterSpacing: -0.18);
+  static TextStyle get axTitle =>
+      _t(23, 610, letterSpacing: -0.75, height: 1.18);
+  static TextStyle get axBody =>
+      _t(13.5, 430, letterSpacing: -0.08, height: 1.45, color: axMuted);
+  static TextStyle get axButton => _t(15, 550, letterSpacing: -0.2);
+  static TextStyle get axRowTitle => _t(15.5, 570, letterSpacing: -0.33);
+  static TextStyle get axRowNote =>
+      _t(12.7, 430, letterSpacing: -0.08, height: 1.45, color: axMuted);
+  static TextStyle get axInviter => _t(13.5, 500,
+      letterSpacing: -0.08, height: 1.45, color: const Color(0xFF64584E));
+  static TextStyle get axLink => _t(13.5, 550, letterSpacing: -0.2);
+
+  // Person panel and security code
+  static const Color axWash = Color(0xFFF1EBE2);
+  static TextStyle get axCopy =>
+      _t(14, 430, letterSpacing: -0.08, height: 1.5, color: axMuted);
+  static TextStyle get axH3 => _t(17, 590, letterSpacing: -0.5);
+  static TextStyle get axDigits => _t(23, 530,
+      letterSpacing: 2,
+      color: const Color(0xFF594B40),
+      features: const [FontFeature.tabularFigures()]);
+  static TextStyle get axSmall => _t(13, 550, letterSpacing: -0.2);
+  static TextStyle get axAdmin => _t(15, 550, letterSpacing: -0.2);
+  static TextStyle get axChoice => _t(15, 570, letterSpacing: -0.2);
+  static TextStyle get axReason => _t(14, 500, letterSpacing: -0.2);
+  static TextStyle get axField => _t(14, 450, letterSpacing: -0.18);
+  static TextStyle get axNote =>
+      _t(13, 430, height: 1.4, color: const Color(0xFF66574B));
+
+  // Profile photo framing, light on the photo's own dark blur
+  static TextStyle get avNav =>
+      _t(15, 500, letterSpacing: -0.25, color: const Color(0xFFFFFAF4));
+  static TextStyle get avInstruction =>
+      _t(13, 450, letterSpacing: -0.25, color: const Color(0xFFFFFAF4));
+  static TextStyle get avUse => _t(16, 570, letterSpacing: -0.2, color: cta);
+  static TextStyle get avNote =>
+      _t(12.5, 430, letterSpacing: -0.1, color: const Color(0xD4FFF7EF));
+  static TextStyle get avSheetTitle => _t(21, 600, letterSpacing: -0.65);
+  static TextStyle get avRow => _t(14, 500, letterSpacing: -0.25);
+  static TextStyle get avCaption => _t(15, 590, letterSpacing: -0.25);
+  static TextStyle get avLibrary =>
+      _t(13, 500, letterSpacing: -0.25, color: const Color(0xFF69594B));
+  static TextStyle get avConfirm => _t(21, 600, letterSpacing: -0.5);
+
+  // Debug log
+  static TextStyle get logTitle => _t(30, 620, letterSpacing: -0.95);
+  static TextStyle get logLead =>
+      _t(13.5, 400, height: 1.45, color: const Color(0xFF736960));
+  static TextStyle get logDay => _t(13, 560, color: const Color(0xFF736960));
+  static TextStyle get logHead =>
+      _t(15, 550, letterSpacing: -0.32, height: 1.28);
+  static TextStyle get logCause =>
+      _t(13.5, 400, color: const Color(0xFF6A5D52));
+  static TextStyle get logWhen => _t(12.5, 400,
+      color: const Color(0xFF736960),
+      features: const [FontFeature.tabularFigures()]);
+  static TextStyle get logPage => _t(13.5, 530, letterSpacing: -0.2);
+
+  // When you leave and Blocked
+  static const Color prefsMuted = Color(0xFF73695F);
+  static const Color prefsRule = Color(0xFFDED8D0);
+  static TextStyle get prefsTitle => _t(30, 620, letterSpacing: -0.94);
+  static TextStyle get prefsLead =>
+      _t(14.5, 400, letterSpacing: -0.18, height: 1.48, color: prefsMuted);
+  static TextStyle get prefsMore => _t(14.5, 530, letterSpacing: -0.2);
+  static TextStyle get prefsH2 => _t(18, 600, letterSpacing: -0.5);
+  static TextStyle get prefsChoice => _t(14, 540, letterSpacing: -0.2);
+  static TextStyle get prefsYou => _t(11, 600);
+  static TextStyle get prefsCount =>
+      _t(13, 540, letterSpacing: -0.1, color: prefsMuted);
+  static TextStyle get prefsName => _t(15.5, 570, letterSpacing: -0.3);
+  static TextStyle get prefsSince => _t(12.5, 400, color: prefsMuted);
+  static TextStyle get prefsUnblock =>
+      _t(13.5, 540, letterSpacing: -0.18, color: cta);
+  static TextStyle get prefsBadge =>
+      _t(17, 580, color: const Color(0xFF764D37));
+
+  // Album empty
+  static TextStyle get firstPhotoTitle => _t(24, 610, letterSpacing: -0.95);
+  static TextStyle get firstPhotoNote =>
+      _t(14, 400, letterSpacing: -0.25, height: 1.45, color: axMuted);
+  static TextStyle get firstPhotoButton =>
+      _t(15, 600, letterSpacing: 0.03, color: ctaInk);
+  static TextStyle get firstPhotoInvite =>
+      _t(14, 540, letterSpacing: -0.25, color: axMuted);
+  static TextStyle get filterEmpty => _t(16, 500, color: inkSoft);
+
+  // People page
+  static TextStyle get ppSub => _t(13, 460, color: const Color(0xFF70675E));
+  static TextStyle get ppOwner =>
+      _t(10, 600, letterSpacing: 0.3, color: const Color(0xFF665242));
+  static TextStyle get ppFilterNote =>
+      _t(13, 400, color: const Color(0xFF746B63));
+  static TextStyle get ppInvite => _t(14, 540, color: ctaInk);
+  static TextStyle get countFilter =>
+      _t(14, 540, letterSpacing: -0.25, color: const Color(0xFF695E55));
+  static TextStyle get countFilterOn =>
+      _t(14, 600, letterSpacing: -0.25, color: ink);
+  static TextStyle get countFilterCount => _t(13, 500,
+      color: const Color(0xFF74685D),
+      features: const [FontFeature.tabularFigures()]);
+
+  // Shelf dock
+  static const Color dockStoneBottom = Color(0xFFFDFBF8);
+  static const Color dockChevron = Color(0xFF817971);
+  static const Color dockActivity = Color(0xFF534C48);
+  static const Color dockCopy = Color(0xFFF5F1EB);
+  static const Color dockLegendSoft = Color(0xFF73685F);
+  static TextStyle get dockLabel => _t(10.5, 600);
+  static TextStyle get dockMarkLabel => _t(10, 600);
+  static TextStyle get dockName => _t(15, 620, letterSpacing: -0.2);
+  static TextStyle get dockSmall =>
+      _t(12, 485, letterSpacing: -0.2, color: dockLegendSoft);
+  static TextStyle get dockId => _t(15, 620,
+      letterSpacing: 0.5, features: const [FontFeature.tabularFigures()]);
+  static TextStyle get dockChoice => _t(14, 585, letterSpacing: -0.27);
+
+  // Activity timeline
+  static const Color acMutedInk = Color(0xFF776F67);
+  static const LinearGradient acGround = LinearGradient(
     begin: Alignment.topCenter,
     end: Alignment.bottomCenter,
-    colors: [stoneTop, Color(0xFFEFEBE3)],
+    colors: [Color(0xFFFDFBF7), ground],
+    stops: [0, 0.44],
   );
-  static TextStyle get acTab => _t(17, 620, letterSpacing: -0.255);
-  static TextStyle get acTabLabel =>
-      _t(13.5, 620, letterSpacing: -0.081, color: ink);
-  static TextStyle get acTabMeta => _t(10.5, 480, color: inkFaint);
-  static TextStyle get acCardTitle =>
-      _t(14.5, 600, letterSpacing: -0.174, color: ink);
-  static TextStyle get acWhere => _t(12.5, 450, color: inkFaint);
-  static TextStyle get acCardBody => _t(13, 400, color: inkSoft, height: 1.5);
-  static TextStyle get acBtnGo => _t(13.5, 560, color: ctaInk);
-  static TextStyle get acBtnQuiet => _t(13.5, 560, color: inkSoft);
-  static TextStyle get acLine =>
-      _t(14, 420, letterSpacing: -0.084, color: inkSoft, height: 1.35);
-  static TextStyle get acLead =>
-      _t(14, 620, letterSpacing: -0.084, color: ink, height: 1.35);
-  static TextStyle get acAside => _t(12.5, 400, color: inkFaint, height: 1.45);
+  static TextStyle get acTitle =>
+      _t(30, 610, letterSpacing: -1.05, height: 1.1);
+  static TextStyle get acExplain => _t(14, 400, height: 1.4, color: acMutedInk);
+  static TextStyle get acSwitch =>
+      _t(13, 520, letterSpacing: -0.13, color: const Color(0xFF65594F));
   static TextStyle get acDay =>
-      _t(10, 620, letterSpacing: 0.85, color: inkFaint);
-  static TextStyle get acFoot => _t(12.5, 400, color: inkFaint, height: 1.55);
-  static TextStyle get acBlank => _t(13.5, 400, color: inkSoft, height: 1.45);
+      _t(13, 540, letterSpacing: -0.13, color: acMutedInk);
+  static TextStyle get acSecurityDay =>
+      _t(13, 580, letterSpacing: -0.1, color: const Color(0xFF81786E));
+  static TextStyle get acAlbum =>
+      _t(16, 590, letterSpacing: -0.38, height: 1.3);
+  static TextStyle get acSaid =>
+      _t(13, 400, letterSpacing: -0.12, height: 1.4, color: acMutedInk);
+  static TextStyle get acLine =>
+      _t(14.5, 430, letterSpacing: -0.2, height: 1.38);
+  static TextStyle get acLead =>
+      _t(14.5, 620, letterSpacing: -0.2, height: 1.38);
+  static TextStyle get acMuted =>
+      _t(13, 400, letterSpacing: -0.1, height: 1.4, color: acMutedInk);
+  static TextStyle get acReview => _t(13, 580, color: cta);
+  static TextStyle get acPill =>
+      _t(12.5, 590, height: 1.35, color: const Color(0xFF4C3828));
+  static TextStyle get acAlarmWho =>
+      _t(14.5, 630, letterSpacing: -0.29, color: const Color(0xFF693F2E));
+  static TextStyle get acAlarmWhere => _t(12, 400,
+      letterSpacing: -0.07, height: 1.45, color: const Color(0xFF796050));
+  static TextStyle get acAlarmBody => _t(13, 400,
+      letterSpacing: -0.07, height: 1.45, color: const Color(0xFF5C493D));
+  static TextStyle get acAction => _t(13, 590, color: ctaInk);
   static TextStyle get acFace => _t(12.5, 640, color: const Color(0xA81C1917));
-  static TextStyle get acMore => _t(10.5, 640, color: const Color(0xF0FFFFFF));
+  static TextStyle get acMore => _t(13, 620,
+      letterSpacing: -0.2,
+      color: const Color(0xFFFFFFFF),
+      features: const [FontFeature.tabularFigures()]);
+  static TextStyle get acBtnQuiet => _t(13.5, 560, color: inkSoft);
+  static TextStyle get acCardBody => _t(13, 400, color: inkSoft, height: 1.5);
 
   static TextStyle get sectionLabel =>
       _t(10, 600, letterSpacing: 0.85, color: inkFaint);
@@ -282,8 +420,7 @@ abstract class Warm {
       _t(16, 400, letterSpacing: -0.16, height: 1.45, color: inkSoft);
   static TextStyle get pageSoft => _t(13, 400, height: 1.5, color: inkFaint);
   static TextStyle get pageFact => _t(14.5, 400, height: 1.45);
-  static TextStyle get storageTotal => _t(40, 640, letterSpacing: -1.2,
-      features: const [FontFeature.tabularFigures()]);
+  static TextStyle get storageTotal => _t(35, 580, letterSpacing: -1.7);
 
   static TextStyle get pageSubhead => _t(13, 600);
   static TextStyle get holdLabel => _t(15.5, 600, color: warn);
@@ -411,7 +548,8 @@ abstract class Warm {
   static const double shelfPeekBlur = 9;
   static const Color shelfPeekScrim = Color(0x57181410);
   static const double shieldBlur = 40;
-  static const Color shieldScrim = Color(0x99F6F3EE);
+  // Dark, so it hands over to the black card Android shows in recents
+  static const Color shieldScrim = Color(0xD91A1512);
 
   // Luminance preserving saturation matrix
   static List<double> saturation(double s) {

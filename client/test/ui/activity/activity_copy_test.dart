@@ -11,55 +11,6 @@ void main() {
 
   final names = ActivityNames(memberName: (_, t) => name(t), albumTitle: title);
 
-  group('cards, for the things waiting on a decision', () {
-    test('a safety number says what it might mean, without jargon', () {
-      final copy = cardCopyFor(
-        SafetyNumberChanged(id: 'x', albumId: 'a', at: at, peerToken: 'noor'),
-        names,
-      );
-
-      expect(copy.title, "Noor's security code changed");
-      expect(copy.where, 'Birthday');
-      // In this build a new phone cannot keep the same membership (the
-      // account gate refuses it), so "probably a new phone" was false comfort
-      expect(copy.body.toLowerCase(), isNot(contains('new phone')));
-      expect(copy.body.toLowerCase(), isNot(contains('probably')));
-      expect(copy.body, contains('in person'));
-      expect(copy.body, contains('pretending'));
-      expect(copy.body.toLowerCase(), isNot(contains('fingerprint')));
-      expect(copy.body.toLowerCase(), isNot(contains('identity key')));
-      expect(copy.go, 'Compare');
-    });
-
-    // The key and membership arrive before the shelf lists the album
-    test('an added album offers to open it, not to join it', () {
-      final copy = cardCopyFor(
-        InvitedToAlbum(id: 'x', albumId: 'a', at: at),
-        names,
-      );
-
-      expect(copy.title, contains('Birthday'));
-      expect(copy.go, 'Open');
-      expect(copy.go, isNot('Join'));
-      expect(copy.body, contains('still arriving'));
-    });
-
-    test('a removal says what actually happened, and only acknowledges', () {
-      final copy = cardCopyFor(
-        RemovedFromAlbum(id: 'x', albumId: 'a', at: at),
-        names,
-      );
-
-      expect(copy.title, contains('no longer in'));
-      // Cleanup can lag while offline
-      expect(copy.body, contains('being removed from this phone'));
-      expect(copy.body, isNot(contains('rotated')));
-      expect(copy.body, isNot(contains('stays')));
-      expect(copy.go, 'Okay');
-      expect(copy.quiet, isNull, reason: 'the copy is already gone');
-    });
-  });
-
   group('rows, for the things that merely happened', () {
     test('photos name the uploader when one is known', () {
       final line = lineFor(
@@ -138,7 +89,7 @@ void main() {
       expect(line.warn, isFalse);
     });
 
-    test('an uncompared safety number keeps warning after dismissal', () {
+    test('an uncompared safety number keeps warning', () {
       final line = lineFor(
         SafetyNumberChanged(id: 'x', albumId: 'a', at: at, peerToken: 'noor'),
         names,
@@ -147,32 +98,6 @@ void main() {
       expect(line.aside, contains("haven't compared"));
       expect(line.warn, isTrue);
     });
-  });
-
-  group('headings', () {
-    test('security counts what needs review and names the alarm', () {
-      final say =
-          sayForSecurity(needs: 2, happened: 4, changedSafetyNumber: 'Noor');
-      expect(say.title, '2 security updates to review.');
-      expect(say.sub, "One is Noor's new security code.");
-    });
-
-    test('security without an alarm points at access changes', () {
-      final say = sayForSecurity(needs: 1, happened: 0);
-      expect(say.title, '1 security update to review.');
-      expect(say.sub, contains('access'));
-    });
-
-    test('albums count photos and the albums they landed in', () {
-      final say = sayForAlbums(photos: 40, albums: 3);
-      expect(say.title, '40 photos arrived.');
-      expect(say.sub, startsWith('Across 3 albums,'));
-      expect(sayForAlbums(photos: 1, albums: 1).title, '1 photo arrived.');
-      expect(sayForAlbums(photos: 1, albums: 1).sub,
-          startsWith('Across 1 album,'));
-      expect(sayForAlbums(photos: 0, albums: 0).title, 'Nothing new.');
-    });
-
   });
 
   group('day labels follow the phone\'s own calendar', () {

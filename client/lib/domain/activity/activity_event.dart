@@ -22,8 +22,6 @@ sealed class ActivityEvent {
   });
 
   ActivityLane get lane;
-
-  bool get needsDecision => false;
 }
 
 // A pinned peer identity no longer matches what the server serves
@@ -53,8 +51,6 @@ class SafetyNumberChanged extends ActivityEvent {
 
   @override
   ActivityLane get lane => ActivityLane.security;
-  @override
-  bool get needsDecision => true;
 }
 
 class InvitedToAlbum extends ActivityEvent {
@@ -66,8 +62,6 @@ class InvitedToAlbum extends ActivityEvent {
 
   @override
   ActivityLane get lane => ActivityLane.security;
-  @override
-  bool get needsDecision => true;
 }
 
 class RemovedFromAlbum extends ActivityEvent {
@@ -79,8 +73,6 @@ class RemovedFromAlbum extends ActivityEvent {
 
   @override
   ActivityLane get lane => ActivityLane.security;
-  @override
-  bool get needsDecision => true;
 }
 
 class MemberJoined extends ActivityEvent {

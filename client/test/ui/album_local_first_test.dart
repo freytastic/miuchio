@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:miuchio/ui/album/album_copy.dart';
 import 'package:miuchio/ui/widgets/encrypted_thumbnail.dart';
 import 'package:provider/provider.dart';
 import 'package:miuchio/data/api/album_api.dart';
@@ -195,7 +196,7 @@ void main() {
     await settle(tester);
 
     expect(find.byType(SliverGrid), findsOneWidget);
-    expect(find.textContaining('No photos yet'), findsNothing);
+    expect(find.text(AlbumCopy.firstPhoto), findsNothing);
     expect(find.text('Try again'), findsOneWidget,
         reason: 'stale content should offer an explicit refresh');
   });
@@ -208,7 +209,7 @@ void main() {
     await settle(tester);
 
     expect(find.byType(SliverGrid), findsNothing);
-    expect(find.textContaining('No photos yet'), findsOneWidget);
+    expect(find.text(AlbumCopy.firstPhoto), findsOneWidget);
   });
 
   testWidgets('a cold album with a failed refresh does not claim to be empty',
@@ -218,7 +219,7 @@ void main() {
     await tester.pumpWidget(wrap(api));
     await settle(tester);
 
-    expect(find.textContaining('No photos yet'), findsNothing);
+    expect(find.text(AlbumCopy.firstPhoto), findsNothing);
     expect(find.textContaining("Couldn't load"), findsOneWidget);
     expect(find.text('Try again'), findsOneWidget);
   });

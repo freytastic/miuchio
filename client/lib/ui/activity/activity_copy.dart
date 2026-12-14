@@ -7,21 +7,6 @@ class ActivityNames {
   const ActivityNames({required this.memberName, required this.albumTitle});
 }
 
-class CardCopy {
-  final String title;
-  final String where;
-  final String body;
-  final String go;
-  final String? quiet;
-  const CardCopy({
-    required this.title,
-    required this.where,
-    required this.body,
-    required this.go,
-    this.quiet,
-  });
-}
-
 class LineCopy {
   final String lead;
   final String rest;
@@ -37,52 +22,9 @@ class LineCopy {
   });
 }
 
-class Say {
-  final String title;
-  final String sub;
-  const Say(this.title, this.sub);
-}
-
-CardCopy cardCopyFor(ActivityEvent e, ActivityNames names) {
-  final where = names.albumTitle(e.albumId);
-  return switch (e) {
-    SafetyNumberChanged() => CardCopy(
-        title:
-            "${names.memberName(e.albumId, e.peerToken)}'s security code changed",
-        where: where,
-        // Account binding rules out a same membership phone change, so this is
-        // never "probably a new phone"
-        body: 'This can mean someone is pretending to be '
-            '${names.memberName(e.albumId, e.peerToken)}. Check the code with '
-            'them in person before trusting new photos.',
-        go: 'Compare',
-        quiet: 'Not now',
-      ),
-    // The album and key are already present when this event is derived
-    InvitedToAlbum() => CardCopy(
-        title: 'You were added to $where',
-        where: 'Now on your shelf',
-        body: 'You can open it now. The photos are still arriving.',
-        go: 'Open',
-        quiet: 'Later',
-      ),
-    // Covers removal and deletion while offline cleanup may still be queued
-    RemovedFromAlbum() => CardCopy(
-        title: "You're no longer in $where",
-        where: 'No longer on your shelf',
-        body: 'You were removed, or the album was deleted. Its photos are '
-            'being removed from this phone.',
-        go: 'Okay',
-      ),
-    _ => CardCopy(
-        title: 'Something changed',
-        where: where,
-        body: 'Open the album to see.',
-        go: 'Okay',
-        quiet: 'Not now',
-      ),
-  };
-}
+// Covers removal and deletion while offline cleanup may still be queued
+const String removedNote = 'You were removed, or the album was deleted. Its '
+    'photos are being removed from this phone.';
 
 LineCopy lineFor(ActivityEvent e, ActivityNames names) {
   final where = names.albumTitle(e.albumId);
@@ -155,35 +97,19 @@ LineCopy _photos(PhotosAdded e, ActivityNames names, String where) {
   );
 }
 
-Say sayForSecurity({
-  required int needs,
-  required int happened,
-  String? changedSafetyNumber,
-}) {
-  if (needs == 0 && happened == 0) {
-    return const Say('No security activity yet.',
-        'Changes to who can see your albums will appear here.');
+// An album row's short line, joined with " · " when it had several
+String saidFor(ActivityEvent e, ActivityNames names) {
+  switch (e) {
+    case InvitedToAlbum():
+      return 'You joined';
+    case OwnerChanged():
+      return e.nowMine ? 'You became the owner' : 'Ownership changed';
+    case CoverChanged():
+      return '${names.memberName(e.albumId, e.setBy)} changed the cover';
+    default:
+      final l = lineFor(e, names);
+      return '${l.lead}${l.rest}';
   }
-  if (needs == 0) {
-    return const Say("You're up to date.", 'Nothing needs you right now.');
-  }
-  return Say(
-    '$needs security update${needs == 1 ? '' : 's'} to review.',
-    changedSafetyNumber != null
-        ? "One is $changedSafetyNumber's new security code."
-        : "Someone's access to your albums changed.",
-  );
-}
-
-Say sayForAlbums({required int photos, required int albums}) {
-  if (photos == 0) {
-    return const Say('Nothing new.', 'New photos will gather here.');
-  }
-  return Say(
-    '$photos photo${photos == 1 ? '' : 's'} arrived.',
-    'Across $albums album${albums == 1 ? '' : 's'}, from the people you share '
-        'them with.',
-  );
 }
 
 // Group stored UTC timestamps by the phone's local calendar date
@@ -198,4 +124,25 @@ String dayLabel(DateTime at, {DateTime? now}) {
   if (days < 7) return 'Earlier this week';
   if (days < 30) return 'Earlier this month';
   return 'Older';
+}
+
+// The page's own words, apart from the event lines
+abstract class ActivityCopy {
+  static const back = 'Back';
+  static const activity = 'Activity';
+  static const security = 'Security';
+  static const securityHistory = 'Security history';
+  static const securityLead =
+      'Security codes and changes to who can see your albums';
+  static const empty = 'Nothing here yet.';
+  static const invitation = 'Album invitation';
+  static const onShelf = 'On your shelf';
+  static const offShelf = 'No longer on your shelf';
+  static const review = 'Review';
+  static const open = 'Open';
+  static const compare = 'Compare codes';
+  static String codeChanged(String who) => "$who's security code changed";
+  static String compareBody(String who) =>
+      'Compare codes with $who in person before trusting new photos from '
+      'them.';
 }

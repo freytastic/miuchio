@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:miuchio/ui/widgets/foot_bar.dart';
 import 'package:miuchio/data/api/album_api.dart';
 import 'package:miuchio/data/api/api_client.dart';
 import 'package:miuchio/data/api/media_api.dart';
@@ -114,9 +113,9 @@ void main() {
       return gate.future;
     });
 
-    await tester.tap(find.byType(MakeButton));
+    await tester.tap(find.byKey(const Key('album-first-add')));
     await tester.pump();
-    await tester.tap(find.byType(MakeButton));
+    await tester.tap(find.byKey(const Key('album-first-add')));
     await tester.pump();
 
     expect(opened, 1);
@@ -133,9 +132,9 @@ void main() {
       return const [];
     });
 
-    await tester.tap(find.byType(MakeButton));
+    await tester.tap(find.byKey(const Key('album-first-add')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(MakeButton));
+    await tester.tap(find.byKey(const Key('album-first-add')));
     await tester.pumpAndSettle();
 
     expect(opened, 2,
@@ -148,7 +147,7 @@ void main() {
       throw PlatformException(code: 'already_active');
     });
 
-    await tester.tap(find.byType(MakeButton));
+    await tester.tap(find.byKey(const Key('album-first-add')));
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
@@ -164,7 +163,7 @@ void main() {
     });
     uploader.holdReserve = Completer<void>();
 
-    await tester.tap(find.byType(MakeButton));
+    await tester.tap(find.byKey(const Key('album-first-add')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(opened, 1);
@@ -191,7 +190,7 @@ void main() {
     });
     sources.holdAdopt = Completer<void>();
 
-    await tester.tap(find.byType(MakeButton));
+    await tester.tap(find.byKey(const Key('album-first-add')));
     await tester.pump();
 
     await tester.pumpWidget(const SizedBox.shrink());
@@ -210,9 +209,9 @@ void main() {
       throw PlatformException(code: 'already_active');
     });
 
-    await tester.tap(find.byType(MakeButton));
+    await tester.tap(find.byKey(const Key('album-first-add')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(MakeButton));
+    await tester.tap(find.byKey(const Key('album-first-add')));
     await tester.pumpAndSettle();
 
     expect(opened, 2);

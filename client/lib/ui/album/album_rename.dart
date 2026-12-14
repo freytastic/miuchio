@@ -4,7 +4,8 @@ import 'package:miuchio/crypto/uuid_bytes.dart';
 import 'package:miuchio/data/api/album_api.dart';
 import 'package:miuchio/e2ee/album_keys.dart';
 import 'package:miuchio/e2ee/sealed_name.dart';
-import 'package:miuchio/ui/album/photo_sheets.dart';
+import 'package:miuchio/data/models/album_model.dart';
+import 'package:miuchio/ui/album/album_panels.dart';
 import 'package:miuchio/ui/providers/app_state.dart';
 
 // Null when the sheet was dismissed or the name left unchanged. The new title
@@ -12,12 +13,14 @@ import 'package:miuchio/ui/providers/app_state.dart';
 // the server has stored it
 Future<bool?> renameAlbum(
   BuildContext context, {
-  required String albumId,
+  required AlbumModel album,
   AlbumService? albumService,
 }) async {
   final app = context.read<AppState>();
   final keys = context.read<AlbumKeyStore>();
-  final name = await askAlbumName(context, app.albumDisplayName(albumId) ?? '');
+  final albumId = album.id;
+  final name = await askRename(context,
+      album: album, current: app.albumDisplayName(albumId) ?? '');
   final idBytes = uuidToBytes(albumId);
   if (name == null || idBytes == null) return null;
   try {

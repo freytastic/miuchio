@@ -21,7 +21,6 @@ abstract class ActivityFeed {
   Future<List<StoredActivity>> read({ActivityLane? lane});
   Future<void> markSeen(Iterable<String> ids);
   Future<int> unseenCount(ActivityLane lane);
-  Future<void> dismiss(String id);
   Future<void> resolveVerified(SafetyNumberChanged e);
 }
 
@@ -177,12 +176,6 @@ class ActivityStore implements ActivityFeed {
           where: 'row_key = ?', whereArgs: [await _rowKey(id)]);
     }
     await batch.commit(noResult: true);
-  }
-
-  @override
-  Future<void> dismiss(String id) async {
-    await _db.update('activity', {'dismissed': 1, 'seen': 1},
-        where: 'row_key = ?', whereArgs: [await _rowKey(id)]);
   }
 
   Future<void> replace(ActivityEvent e) async {
