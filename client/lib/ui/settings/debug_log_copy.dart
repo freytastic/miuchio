@@ -2,32 +2,36 @@ import 'package:miuchio/diagnostics/debug_log.dart';
 
 abstract class DebugLogCopy {
   static const String title = 'Debug log';
-  static const String lead =
-      'Errors and events from this phone. Nothing leaves unless you share it.';
-  static const String all = 'All';
+  static const String lead = 'Only on this phone unless you share it.';
+  static const String entriesLabel = 'Log entries';
   static const String problems = 'Problems';
-  static const String empty = 'No entries';
-  static const String problemsEmpty = 'No problems';
-  static const String send = 'Send to Miuchio';
-  static const String soon = 'Soon';
-  static const String clear = 'Clear log';
-  static const String clearShort = 'Clear';
-  static const String clearTitle = 'Clear log?';
-  static const String clearBody = 'All entries will be deleted.';
-  static const String clearCancel = 'Cancel';
-  static const String limits =
-      'Last 7 days, up to 500 entries. No photos, names, emails or IDs.';
-
-  static const String previewTitle = 'Share log';
-  static const String previewLead =
-      'This is the exact text that will be shared.';
-  static const String previewNoContent = 'No photos, names, emails or IDs';
-  static const String previewIncludes =
-      'Includes timestamps, app version and phone model';
+  static const String empty = 'No log entries.';
+  static const String problemsEmpty = 'No problems recorded.';
+  static const String options = 'Log options';
+  static const String optionsTitle = 'Log options';
+  static const String limits = 'Up to 500 entries from the last 7 days.';
+  static const String shareLog = 'Share log';
+  static const String shareProblems = 'Share problems';
+  static const String clearAll = 'Clear entire log';
+  static const String reviewTitle = 'Review before sharing';
+  static String reviewBody(int n, bool problems) =>
+      'All $n ${problems ? 'problems' : 'entries'} across every page.';
+  static const String shareFailed = 'Couldn’t share the log. Try again.';
   static const String share = 'Share';
-  static const String copy = 'Copy';
-  static const String copied = 'Copied';
   static const String shareSubject = 'Miuchio debug log';
+  static const String clearTitle = 'Clear the entire log?';
+  static String clearBody(int n) => 'All $n entries on this phone will be '
+      'removed, including those outside the current view.';
+  static const String cancel = 'Cancel';
+  static const String clear = 'Clear log';
+  static const String newer = 'Newer';
+  static const String older = 'Older';
+  static const String jumpLabel = 'Jump to page';
+  static const String jumpTitle = 'Jump to page';
+  static String span(int from, int to) => '$from–$to';
+  static String range(int from, int to, int n) => '$from–$to of $n';
+  static String pageOf(int page, int pages) => 'Page $page of $pages';
+  static String goTo(int page) => 'Go to page $page';
 
   static String headline(DebugEntry e) => switch (e.event) {
         DebugEvent.appStart => 'App started',

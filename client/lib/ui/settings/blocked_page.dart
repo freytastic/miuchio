@@ -1,18 +1,17 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import 'package:provider/provider.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:miuchio/data/api/safety_api.dart';
 import 'package:miuchio/data/storage/safety_store.dart';
 import 'package:miuchio/ui/album/photo_sheets.dart';
 import 'package:miuchio/ui/album/safety_copy.dart';
-import 'package:miuchio/ui/settings/settings_page.dart';
 import 'package:miuchio/ui/theme/warm_tokens.dart';
-import 'package:miuchio/ui/widgets/pressable_scale.dart';
+import 'package:miuchio/ui/widgets/panel.dart';
+import 'package:provider/provider.dart';
+
+import 'prefs_page.dart';
 
 // The server knows only that a block exists, so names come from this phone
-// and a reinstall shows each one as someone
+// and a reinstall shows each one as an unknown person
 class BlockedPage extends StatefulWidget {
   const BlockedPage({super.key});
 
@@ -21,25 +20,14 @@ class BlockedPage extends StatefulWidget {
 }
 
 class _BlockedPageState extends State<BlockedPage> {
-  // Unblock asks once in place: the first tap arms it, the second does it
-  static const _armedFor = Duration(seconds: 3);
-
   List<BlockRecord>? _blocks;
   bool _failed = false;
-  String? _armed;
   final Set<String> _leaving = {};
-  Timer? _disarm;
 
   @override
   void initState() {
     super.initState();
     _load();
-  }
-
-  @override
-  void dispose() {
-    _disarm?.cancel();
-    super.dispose();
   }
 
   Future<void> _load() async {
@@ -51,21 +39,39 @@ class _BlockedPageState extends State<BlockedPage> {
     }
   }
 
-  void _tap(BlockRecord b) {
-    _disarm?.cancel();
-    if (_armed == b.id) {
-      setState(() => _armed = null);
-      _unblock(b);
-      return;
-    }
-    HapticFeedback.selectionClick();
-    setState(() => _armed = b.id);
-    _disarm = Timer(_armedFor, () {
-      if (mounted) setState(() => _armed = null);
-    });
+  Future<void> _ask(BlockRecord b, String? name, String since) async {
+    final ok = await showPanel<bool>(
+      context,
+      (context) => PanelBody(
+        child: Column(children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 6, bottom: 18),
+            child: PrefsBadge(name: name, size: 68),
+          ),
+          Text(SafetyCopy.unblockAsk(name),
+              textAlign: TextAlign.center, style: Warm.axTitle),
+          Padding(
+            padding: const EdgeInsets.only(top: 9),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 260),
+              child: Text(SafetyCopy.unblockBody(name == null ? since : null),
+                  textAlign: TextAlign.center, style: Warm.axCopy),
+            ),
+          ),
+          PanelActions(
+            quiet: SafetyCopy.gateCancel,
+            onQuiet: () => Navigator.of(context).pop(false),
+            main: SafetyCopy.unblock,
+            mainKey: const Key('unblock-confirm'),
+            onMain: () => Navigator.of(context).pop(true),
+          ),
+        ]),
+      ),
+    );
+    if (ok == true && mounted) await _unblock(b, name);
   }
 
-  Future<void> _unblock(BlockRecord b) async {
+  Future<void> _unblock(BlockRecord b, String? name) async {
     final api = context.read<SafetyApi>();
     final store = context.read<SafetyStore>();
     final messenger = ScaffoldMessenger.of(context);
@@ -73,6 +79,11 @@ class _BlockedPageState extends State<BlockedPage> {
     try {
       await api.unblock(b.id);
       await store.forgetBlock(b.id);
+      messenger.showSnackBar(SnackBar(
+        content: Text(SafetyCopy.unblocked(name)),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 2),
+      ));
     } catch (_) {
       if (mounted) setState(() => _leaving.remove(b.id));
       messenger.showSnackBar(const SnackBar(
@@ -86,121 +97,151 @@ class _BlockedPageState extends State<BlockedPage> {
   Widget build(BuildContext context) {
     final store = context.watch<SafetyStore>();
     final blocks = _blocks;
-    final left = blocks?.where((b) => !_leaving.contains(b.id)).length;
-    return SettingsPage(
+    final left = blocks?.where((b) => !_leaving.contains(b.id)).toList();
+    String? name(BlockRecord b) {
+      final n = store.blockedName(b.id);
+      return n == null || n.isEmpty ? null : n;
+    }
+
+    return PrefsPage(
       title: SafetyCopy.blockedTitle,
-      glyph: Icons.block_rounded,
       children: [
-        const SettingsLead(SafetyCopy.blockedSubtitle),
         if (_failed)
-          const SettingsSoft(SafetyCopy.blockedLoadFailed)
-        else if (left == 0)
-          const SettingsSoft(SafetyCopy.blockedEmpty),
-        if (blocks != null && blocks.isNotEmpty)
+          const PrefsLead(SafetyCopy.blockedLoadFailed)
+        else if (left != null && left.isEmpty)
+          const _NoneBlocked()
+        else if (blocks != null) ...[
+          const PrefsLead(SafetyCopy.blockedSubtitle),
           Padding(
-            padding: const EdgeInsets.only(top: 22),
-            child: Column(children: [
-              for (final b in blocks)
-                _BlockRow(
-                  key: ValueKey(b.id),
-                  name: store.blockedName(b.id) ?? SafetyCopy.blockedSomeone,
-                  since: formatPhotoDay(b.createdAt),
-                  armed: _armed == b.id,
-                  gone: _leaving.contains(b.id),
-                  onTap: () => _tap(b),
-                ),
+            padding: const EdgeInsets.only(top: 36, bottom: 9),
+            child: Row(children: [
+              Text(SafetyCopy.blockedCount(left!.length),
+                  style: Warm.prefsCount),
+              const SizedBox(width: 13),
+              const Expanded(child: Divider(height: 1, color: Warm.prefsRule)),
             ]),
           ),
+          for (final b in blocks)
+            _BlockRow(
+              key: ValueKey(b.id),
+              name: name(b),
+              since: formatPhotoDay(b.createdAt),
+              gone: _leaving.contains(b.id),
+              onUnblock: () => _ask(b, name(b), formatPhotoDay(b.createdAt)),
+            ),
+          if (left.any((b) => name(b) == null))
+            const Padding(
+              padding: EdgeInsets.only(top: 30),
+              child: PrefsMore(
+                  title: SafetyCopy.nameMissing,
+                  body: SafetyCopy.nameMissingBody),
+            ),
+        ],
       ],
     );
   }
 }
 
 class _BlockRow extends StatelessWidget {
-  final String name;
+  final String? name;
   final String since;
-  final bool armed;
   final bool gone;
-  final VoidCallback onTap;
+  final VoidCallback onUnblock;
 
   const _BlockRow({
     super.key,
     required this.name,
     required this.since,
-    required this.armed,
     required this.gone,
-    required this.onTap,
+    required this.onUnblock,
   });
-
-  static const _fold = Duration(milliseconds: 240);
 
   @override
   Widget build(BuildContext context) {
-    final row = Padding(
-      padding: const EdgeInsets.symmetric(vertical: 9),
-      child: Row(
-        children: [
-          Container(
-            width: 38,
-            height: 38,
-            decoration: const BoxDecoration(
-                color: Color(0x0F1C1917), shape: BoxShape.circle),
-            child:
-                const Icon(Icons.block_rounded, size: 18, color: Warm.inkFaint),
+    final still = MediaQuery.disableAnimationsOf(context);
+    final fold = still ? Duration.zero : const Duration(milliseconds: 220);
+    final row = SizedBox(
+      height: 78,
+      child: Row(children: [
+        PrefsBadge(name: name),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(name ?? SafetyCopy.unknownPerson,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Warm.prefsName),
+              const SizedBox(height: 4),
+              Text(SafetyCopy.blockedOn(since), style: Warm.prefsSince),
+            ],
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Warm.rowTitle),
-                const SizedBox(height: 1),
-                Text(
-                    armed
-                        ? SafetyCopy.unblockBody
-                        : SafetyCopy.blockedSince(since),
-                    style: Warm.pageSoft.copyWith(fontSize: 12.5, height: 1.3)),
-              ],
-            ),
-          ),
-          const SizedBox(width: 12),
-          PressableScale(
-            onTap: gone ? null : onTap,
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 160),
-              constraints: const BoxConstraints(minWidth: 84),
-              height: 32,
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: armed ? Warm.cocoa : const Color(0x00000000),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: armed ? Warm.cocoa : Warm.inkGhost),
-              ),
-              child: Text(
-                armed ? SafetyCopy.unblockArmed : SafetyCopy.unblock,
-                style: Warm.rowValue.copyWith(
-                    fontWeight: FontWeight.w500,
-                    fontVariations: const [FontVariation('wght', 560)],
-                    color: armed ? Warm.ctaInk : Warm.ink),
+        ),
+        const SizedBox(width: 12),
+        PanelTap(
+          label: SafetyCopy.unblockLabel(name, since),
+          onTap: gone ? null : onUnblock,
+          child: SizedBox(
+            height: 44,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEAE4DA),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(SafetyCopy.unblock, style: Warm.prefsUnblock),
               ),
             ),
           ),
-        ],
-      ),
+        ),
+      ]),
     );
     return AnimatedSize(
-      duration: _fold,
-      curve: Curves.fastOutSlowIn,
+      duration: fold,
+      curve: Curves.ease,
       alignment: Alignment.topCenter,
       child: AnimatedOpacity(
-        duration: _fold,
+        duration: fold,
         opacity: gone ? 0 : 1,
         child: gone ? const SizedBox(width: double.infinity) : row,
       ),
+    );
+  }
+}
+
+class _NoneBlocked extends StatelessWidget {
+  const _NoneBlocked();
+
+  static const _plane = '<svg viewBox="0 0 150 112" fill="none">'
+      '<path d="M8 89c40 19 65-31 39-27-18 3-4 45 51 5" stroke="#bd9f80" '
+      'stroke-dasharray="3 5" stroke-width="1.8" stroke-linecap="round"/>'
+      '<path d="M28 35 135 12 91 85 72 57 28 35Z" fill="#e8c9a3"/>'
+      '<path d="m28 35 107-23-71 37Z" fill="#f6e5cd" stroke="#d4ba99" '
+      'stroke-linejoin="round"/>'
+      '<path d="m64 49 71-37-62 45-5 21Z" fill="#b38e6a"/>'
+      '<path d="m73 57-5 21 14-10Z" fill="#ca9e71"/>'
+      '<path d="m73 57 62-45-44 73Z" fill="#fffdf7" stroke="#d4ba99" '
+      'stroke-linejoin="round"/></svg>';
+
+  @override
+  Widget build(BuildContext context) {
+    final h = MediaQuery.sizeOf(context).height;
+    return Padding(
+      padding: EdgeInsets.only(top: (h * 0.15).clamp(80, 148)),
+      child: Column(children: [
+        SvgPicture.string(_plane, width: 138, height: 138 * 112 / 150),
+        const SizedBox(height: 16),
+        Text(SafetyCopy.noneBlocked,
+            textAlign: TextAlign.center, style: Warm.prefsH2),
+        const SizedBox(height: 7),
+        Text(SafetyCopy.blockedEmpty,
+            textAlign: TextAlign.center, style: Warm.prefsLead),
+      ]),
     );
   }
 }
