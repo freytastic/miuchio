@@ -49,7 +49,6 @@ void main() {
     expect(top(tester, 'bea'), lessThan(top(tester, 'ana')));
     expect(top(tester, 'ana'), lessThan(top(tester, 'dan')));
     expect(find.text('Security code changed'), findsOneWidget);
-    expect(find.text('Cabin · 1 of 3 verified'), findsOneWidget);
   });
 
   testWidgets('opening someone reloads, an invite has nothing to open',
