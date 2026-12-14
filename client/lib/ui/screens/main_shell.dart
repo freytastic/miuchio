@@ -7,12 +7,10 @@ import 'package:miuchio/data/api/album_api.dart';
 import 'package:miuchio/data/models/album_model.dart';
 import 'package:miuchio/ui/providers/app_state.dart';
 import 'package:miuchio/ui/album/album_gate.dart';
-import 'package:miuchio/ui/album/photo_sheets.dart';
 import 'package:miuchio/ui/people/everyone.dart';
 import 'package:miuchio/ui/screens/album_detail_screen.dart';
 import 'package:miuchio/ui/create/create_album_screen.dart';
 import 'package:miuchio/ui/screens/notifications_screen.dart';
-import 'package:miuchio/ui/shelf/album_chooser.dart';
 import 'package:miuchio/ui/shelf/profile_screen.dart';
 import 'package:miuchio/ui/shelf/shelf_screen.dart';
 import 'package:miuchio/ui/theme/warm_tokens.dart';
@@ -38,34 +36,6 @@ class MainShell extends StatelessWidget {
     final appState = context.read<AppState>();
     await Navigator.of(context).push(_rise(const CreateAlbumScreen()));
     await _refresh(appState);
-  }
-
-  // With no albums yet there is nowhere to add photos, so + starts one
-  Future<void> _make(BuildContext context) async {
-    final state = context.read<AppState>();
-    final albums =
-        state.albums.where((a) => !state.isDeleting(a.id)).toList();
-    if (albums.isEmpty) return _create(context);
-    HapticFeedback.selectionClick();
-    final choice = await askChoice<_Make>(context, choices: const [
-      SheetChoice(
-          _Make.photos, Icons.add_photo_alternate_outlined, 'Add photos',
-          detail: 'To one of your albums'),
-      SheetChoice(_Make.album, Icons.photo_album_outlined, 'New album',
-          detail: 'Start one and invite people'),
-    ]);
-    if (!context.mounted) return;
-    switch (choice) {
-      case _Make.photos:
-        final album = await AlbumChooser.show(context, albums);
-        if (album != null && context.mounted) {
-          await _openAlbum(context, album, add: true);
-        }
-      case _Make.album:
-        await _create(context);
-      case null:
-        break;
-    }
   }
 
   Future<void> _openAlbum(BuildContext context, AlbumModel album,
@@ -104,11 +74,9 @@ class MainShell extends StatelessWidget {
               ProfileScreen(onSafetyNumbers: () => openEveryone(context)))),
       onOpenAlbum: (album) => _openAlbum(context, album),
       onCreateAlbum: () => _create(context),
-      onMake: () => _make(context),
+      onAddTo: (album) => _openAlbum(context, album, add: true),
       onOpenActivity: () => _openActivity(context),
       onOpenPeople: (album) => openAlbumPeople(context, album),
     );
   }
 }
-
-enum _Make { photos, album }
