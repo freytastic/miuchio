@@ -1,13 +1,16 @@
 import 'dart:async';
+import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:miuchio/domain/upload/upload_item.dart';
 import 'package:miuchio/domain/upload/upload_snapshot.dart';
 import 'package:miuchio/ui/providers/app_state.dart';
 import 'package:miuchio/ui/providers/upload_queue_model.dart';
 import 'package:miuchio/ui/theme/warm_tokens.dart';
 import 'package:provider/provider.dart';
 
-import 'pressable_scale.dart';
+import 'panel.dart';
 import 'upload_copy.dart';
 
 // Closing the sheet does not cancel its app scoped queue
@@ -33,14 +36,9 @@ class UploadSheet extends StatefulWidget {
     // Claim before pushing so settlement cannot sweep the batch first
     final model = context.read<UploadQueueModel>();
     model.beginPresenting(batchId);
-    return showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Warm.paper,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-      ),
-      builder: (_) => UploadSheet(
+    return showPanel<void>(
+      context,
+      (_) => UploadSheet(
           batchId: batchId, onPickMore: onPickMore, onDismiss: onDismiss),
     ).whenComplete(() {
       model.endPresenting(batchId);
@@ -63,7 +61,6 @@ class _UploadSheetState extends State<UploadSheet> {
   bool _busy = false;
   bool _closing = false;
   bool _closeArmed = false;
-  Timer? _autoClose;
 
   @override
   void didChangeDependencies() {
@@ -77,7 +74,6 @@ class _UploadSheetState extends State<UploadSheet> {
 
   @override
   void dispose() {
-    _autoClose?.cancel();
     _model?.endPresenting(widget.batchId);
     super.dispose();
   }
@@ -131,254 +127,237 @@ class _UploadSheetState extends State<UploadSheet> {
     final unprocessable = batch.unprocessableCount;
     final retryable = batch.retryableCount;
     final full = batch.storageFullCount;
-    // Nothing to act on, so the check is the confirmation and the sheet
-    // leaves by itself
-    final allAdded = batch.settled &&
-        batch.doneCount > 0 &&
-        retryable == 0 &&
-        unprocessable == 0;
-    if (allAdded) {
-      _autoClose ??= Timer(const Duration(milliseconds: 1200), _close);
-    }
+    final failed = batch.failedCount;
+    final all = batch.settled && batch.doneCount == batch.totalCount;
+    final progress = batch.fraction;
 
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Center(
-              child: Container(
-                width: 38,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: Warm.inkGhost,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
-            const SizedBox(height: 18),
-            Row(
-              children: [
-                if (allAdded) ...[
-                  const Icon(Icons.check_rounded, size: 22, color: Warm.cta),
-                  const SizedBox(width: 8),
-                ],
-                Expanded(
-                  child: Text(sheetTitle(batch, albumName),
-                      style: Warm.sheetTitle),
-                ),
-              ],
-            ),
-            const SizedBox(height: 18),
-            _Track(value: batch.fraction),
-            const SizedBox(height: 10),
-            _Readout(batch: batch),
-            if (pauseNote(batch) != null) ...[
-              const SizedBox(height: 12),
-              Text(pauseNote(batch)!,
-                  style: const TextStyle(fontSize: 12.5, color: Warm.inkSoft)),
-            ],
-            if (unprocessable > 0) ...[
-              const SizedBox(height: 16),
-              _Notice(
-                headline: unprocessableHeadline(unprocessable),
-                body: unprocessableBody(unprocessable),
-                actionLabel:
-                    onPickMore == null ? null : 'Pick different photos',
-                onAction: () {
-                  _close();
-                  onPickMore?.call();
-                },
-              ),
-            ],
-            if (full > 0) ...[
-              const SizedBox(height: 12),
-              _Notice(
-                headline: storageFullHeadline(server: batch.serverFull),
-                body: storageFullBody(full, server: batch.serverFull),
-                actionLabel: 'Try again',
-                onAction: _busy ? null : () => model.retryFailed(batchId),
-                secondaryLabel: 'Remove them',
-                onSecondary: _busy
-                    ? null
-                    : () => _guarded(() => model.removeFailed(batchId)),
-              ),
-            ],
-            if (retryable > full) ...[
-              const SizedBox(height: 12),
-              _Notice(
-                headline: failureHeadline(retryable - full),
-                body: failureBody(retryable - full),
-                actionLabel: 'Try again',
-                onAction: _busy ? null : () => model.retryFailed(batchId),
-                // Removing the final item closes through the build guard
-                secondaryLabel: 'Remove them',
-                onSecondary: _busy
-                    ? null
-                    : () => _guarded(() => model.removeFailed(batchId)),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _Track extends StatelessWidget {
-  final double value;
-  const _Track({required this.value});
-
-  @override
-  Widget build(BuildContext context) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(3),
-      child: LinearProgressIndicator(
-        value: value,
-        minHeight: 5,
-        backgroundColor: Warm.wellEmpty,
-        valueColor: const AlwaysStoppedAnimation<Color>(Warm.cta),
-      ),
-    );
-  }
-}
-
-class _Readout extends StatefulWidget {
-  final UploadBatchSnapshot batch;
-  const _Readout({required this.batch});
-
-  @override
-  State<_Readout> createState() => _ReadoutState();
-}
-
-class _ReadoutState extends State<_Readout> {
-  // The estimate drops out between photos, so the last one holds its place
-  String _eta = '';
-
-  @override
-  Widget build(BuildContext context) {
-    final batch = widget.batch;
-    String photos(int n) => '$n photo${n == 1 ? '' : 's'}';
-    final String left;
-    final String right;
-    if (batch.settled) {
-      left = '${photos(batch.doneCount)} · '
-          '${formatBytes(batch.logicalBytesSent)}';
-      right = '';
-    } else {
-      left = '${batch.doneCount} of ${photos(batch.totalCount)}';
-      final eta = formatEta(batch.eta);
-      if (eta.isNotEmpty) _eta = eta;
-      final rate = formatRate(batch.bytesPerSecond);
-      right = [
-        if (rate.isNotEmpty) rate,
-        if (_eta.isNotEmpty) _eta,
-      ].join(' · ');
-    }
-    const style = TextStyle(
-      fontSize: 13,
-      color: Warm.inkSoft,
-      fontFeatures: [FontFeature.tabularFigures()],
-    );
-    return Row(
-      children: [
-        Text(left, style: style),
-        const Spacer(),
-        Flexible(
-          child: Text(right,
-              style: style, maxLines: 1, overflow: TextOverflow.ellipsis),
-        ),
-      ],
-    );
-  }
-}
-
-class _Notice extends StatelessWidget {
-  final String headline;
-  final String body;
-  final String? actionLabel;
-  final VoidCallback? onAction;
-  final String? secondaryLabel;
-  final VoidCallback? onSecondary;
-
-  const _Notice({
-    required this.headline,
-    required this.body,
-    required this.actionLabel,
-    required this.onAction,
-    this.secondaryLabel,
-    this.onSecondary,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
-      decoration: BoxDecoration(
-        color: Warm.warn.withValues(alpha: 0.07),
-        borderRadius: BorderRadius.circular(14),
-      ),
+    return PanelBody(
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(headline,
-              style: const TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
-                  color: Warm.ink)),
-          const SizedBox(height: 4),
-          Text(body,
-              style: const TextStyle(fontSize: 12.5, color: Warm.inkSoft)),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              if (secondaryLabel != null)
-                _NoticeAction(
-                  label: secondaryLabel!,
-                  onTap: onSecondary,
-                  color: Warm.inkSoft,
-                ),
-              if (actionLabel != null)
-                _NoticeAction(
-                  label: actionLabel!,
-                  onTap: onAction,
-                  color: Warm.cta,
-                ),
-            ],
+          Text(panelTitle(batch), style: Warm.axTitle),
+          Padding(
+            padding: const EdgeInsets.only(top: 7),
+            child: Text(albumName ?? '', style: Warm.axBody),
           ),
+          _Meter(value: progress),
+          DefaultTextStyle.merge(
+            style: Warm.axBase.copyWith(fontSize: 13),
+            child: Row(children: [
+              Text(addedOf(batch),
+                  style: Warm.axBase.copyWith(
+                      fontSize: 13,
+                      fontVariations: const [FontVariation('wght', 590)])),
+              const Spacer(),
+              Text('${(progress * 100).floor()}%',
+                  style: Warm.axBody.copyWith(
+                      fontSize: 13,
+                      fontFeatures: const [FontFeature.tabularFigures()])),
+            ]),
+          ),
+          ConstrainedBox(
+            constraints: BoxConstraints(
+                maxHeight:
+                    math.min(307, MediaQuery.sizeOf(context).height * 0.38)),
+            child: Padding(
+              padding: const EdgeInsets.only(top: 18, bottom: 10),
+              child: ListView.builder(
+                shrinkWrap: true,
+                padding: EdgeInsets.zero,
+                itemCount: batch.items.length,
+                itemBuilder: (_, i) => _Item(
+                  index: i,
+                  item: batch.items[i],
+                  preview: model.preview(batch.items[i].mediaId),
+                ),
+              ),
+            ),
+          ),
+          if (pauseNote(batch) != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(pauseNote(batch)!,
+                  style: Warm.axBody.copyWith(fontSize: 13)),
+            ),
+          if (unprocessable > 0) ...[
+            const SizedBox(height: 12),
+            _Notice(
+              headline: unprocessableHeadline(unprocessable),
+              body: unprocessableBody(unprocessable),
+              actionLabel: onPickMore == null ? null : 'Pick different photos',
+              onAction: () {
+                _close();
+                onPickMore?.call();
+              },
+            ),
+          ],
+          if (full > 0) ...[
+            const SizedBox(height: 12),
+            _Notice(
+              headline: storageFullHeadline(server: batch.serverFull),
+              body: storageFullBody(full, server: batch.serverFull),
+            ),
+          ],
+          Padding(
+            padding: const EdgeInsets.only(top: 22),
+            child: PanelButton(
+              retryable > 0
+                  ? retryLabel(retryable)
+                  : all
+                      ? 'Done'
+                      : 'Hide progress',
+              buttonKey: const Key('upload-main'),
+              onTap: _busy
+                  ? null
+                  : retryable > 0
+                      ? () => model.retryFailed(batchId)
+                      : _close,
+            ),
+          ),
+          // Failures that never clear can still be let go
+          if (failed > 0 && batch.settled)
+            PanelTap(
+              onTap: _busy
+                  ? null
+                  : () => _guarded(() => model.removeFailed(batchId)),
+              child: SizedBox(
+                height: 44,
+                child: Center(
+                  child: Text('Remove them',
+                      style: Warm.axSmall.copyWith(color: Warm.axMuted)),
+                ),
+              ),
+            ),
         ],
       ),
     );
   }
 }
 
-class _NoticeAction extends StatelessWidget {
-  final String label;
-  final VoidCallback? onTap;
-  final Color color;
+class _Meter extends StatelessWidget {
+  final double value;
 
-  const _NoticeAction({
-    required this.label,
-    required this.onTap,
-    required this.color,
+  const _Meter({required this.value});
+
+  @override
+  Widget build(BuildContext context) => Container(
+        height: 7,
+        margin: const EdgeInsets.only(top: 22, bottom: 10),
+        decoration: BoxDecoration(
+          color: const Color(0xFFE9E2D9),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        clipBehavior: Clip.antiAlias,
+        alignment: Alignment.centerLeft,
+        child: TweenAnimationBuilder<double>(
+          tween: Tween(end: value.clamp(0.0, 1.0)),
+          duration: const Duration(milliseconds: 150),
+          builder: (_, v, __) => FractionallySizedBox(
+            widthFactor: v,
+            heightFactor: 1,
+            child: const ColoredBox(color: Warm.cta),
+          ),
+        ),
+      );
+}
+
+class _Item extends StatelessWidget {
+  final int index;
+  final UploadItemView item;
+  final Uint8List? preview;
+
+  const _Item({required this.index, required this.item, required this.preview});
+
+  @override
+  Widget build(BuildContext context) {
+    final small =
+        Warm.axBase.copyWith(fontSize: 13, color: const Color(0xFF655448));
+    final status = switch (item.phase) {
+      UploadPhase.failed =>
+        Text('Couldn’t upload', style: small.copyWith(color: Warm.axDanger)),
+      UploadPhase.done => Row(mainAxisSize: MainAxisSize.min, children: [
+          const Icon(Icons.check_rounded, size: 18, color: Color(0xFF5C5148)),
+          const SizedBox(width: 5),
+          Text('Added', style: small.copyWith(color: const Color(0xFF5C5148))),
+        ]),
+      UploadPhase.queued => Text('Waiting', style: small),
+      _ => Text('${(item.fraction * 100).floor()}%',
+          style: small
+              .copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
+    };
+    final shot = preview;
+    return Container(
+      constraints: const BoxConstraints(minHeight: 61),
+      decoration: const BoxDecoration(
+          border: Border(bottom: BorderSide(color: Color(0xFFEBE5DD)))),
+      child: Row(children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(9),
+          child: SizedBox.square(
+            dimension: 40,
+            child: shot == null
+                ? const ColoredBox(color: Color(0xFFE9E2D9))
+                : Image.memory(shot,
+                    fit: BoxFit.cover, gaplessPlayback: true, cacheWidth: 120),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text('Photo ${index + 1}',
+              style: Warm.axBase.copyWith(
+                  fontVariations: const [FontVariation('wght', 530)])),
+        ),
+        const SizedBox(width: 12),
+        status,
+      ]),
+    );
+  }
+}
+
+// A pick that can't open, or no room
+class _Notice extends StatelessWidget {
+  final String headline;
+  final String body;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+
+  const _Notice({
+    required this.headline,
+    required this.body,
+    this.actionLabel,
+    this.onAction,
   });
 
   @override
   Widget build(BuildContext context) {
-    return PressableScale(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: onTap == null ? Warm.inkFaint : color,
-            fontSize: 13.5,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
+    final action = actionLabel;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 13, 16, 13),
+      decoration: BoxDecoration(
+        color: Warm.axWash,
+        borderRadius: BorderRadius.circular(17),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(headline, style: Warm.axChoice.copyWith(fontSize: 14)),
+          const SizedBox(height: 4),
+          Text(body, style: Warm.axNote),
+          if (action != null)
+            Align(
+              alignment: Alignment.centerRight,
+              child: PanelTap(
+                onTap: onAction,
+                child: SizedBox(
+                  height: 40,
+                  child: Center(
+                    child: Text(action,
+                        style: Warm.axSmall.copyWith(color: Warm.cta)),
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

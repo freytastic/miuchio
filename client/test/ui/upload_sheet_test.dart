@@ -61,15 +61,15 @@ void main() {
     await tester.pump();
   }
 
-  testWidgets('counts photos and bytes actually sent', (tester) async {
+  testWidgets('counts the photos actually added', (tester) async {
     preparer.blob = 2 * 1024 * 1024;
     preparer.thumb = 0;
     final id = model.startBatch(albumId: _album, sources: pick(3));
     await tester.pump(Duration.zero);
     await pumpSheet(tester, id);
 
-    expect(find.text('3 photos · 6.0 MB'), findsOneWidget);
-    expect(find.text('Added 3 photos'), findsOneWidget);
+    expect(find.text('3 of 3 added'), findsOneWidget);
+    expect(find.text('Photos added'), findsOneWidget);
   });
 
   testWidgets('a failed photo offers a retry that re-runs only that photo',
@@ -81,16 +81,16 @@ void main() {
     await tester.pump(Duration.zero);
     await pumpSheet(tester, id);
 
-    expect(find.text('1 photo didn’t send.'), findsOneWidget);
-    expect(find.text('Try again'), findsOneWidget);
+    expect(find.text('Couldn’t upload'), findsOneWidget);
+    expect(find.text('Retry 1 photo'), findsOneWidget);
 
     uploader.failures.clear();
-    await tester.tap(find.text('Try again'));
+    await tester.tap(find.text('Retry 1 photo'));
     await tester.pump(Duration.zero);
     await tester.pump();
 
-    expect(find.text('Try again'), findsNothing);
-    expect(find.textContaining('1 photo · '), findsOneWidget);
+    expect(find.text('Retry 1 photo'), findsNothing);
+    expect(find.text('1 of 1 added'), findsOneWidget);
   });
 
   testWidgets('closing a finished sheet hands off instead of dropping tiles',
@@ -133,7 +133,7 @@ void main() {
     await tester.pump(Duration.zero);
     await pumpSheet(tester, id);
 
-    expect(find.text('Try again'), findsOneWidget);
+    expect(find.text('Retry 2 photos'), findsOneWidget);
     expect(find.byIcon(Icons.check_rounded), findsNothing);
     expect(find.text('Remove them'), findsOneWidget);
   });
@@ -152,7 +152,7 @@ void main() {
     await tester.pump();
 
     expect(sources.existing, isEmpty);
-    expect(find.text('Try again'), findsNothing);
+    expect(find.textContaining('Retry'), findsNothing);
   });
 
   testWidgets('an unprocessable photo is not offered a retry', (tester) async {
@@ -163,7 +163,7 @@ void main() {
     await pumpSheet(tester, id);
 
     expect(find.text('1 photo couldn’t be opened.'), findsOneWidget);
-    expect(find.text('Try again'), findsNothing);
+    expect(find.textContaining('Retry'), findsNothing);
   });
 
   testWidgets('a skipped photo keeps the sheet open, and closing it hands off',
@@ -217,11 +217,11 @@ void main() {
       child: MaterialApp(home: Scaffold(body: UploadSheet(batchId: id))),
     ));
     await tester.pump();
-    expect(find.text('Added 2 photos'), findsOneWidget);
+    expect(find.text('Sunset Trip'), findsNothing);
 
     appState.setAlbumDisplayName(_album, 'Sunset Trip');
     await tester.pump();
-    expect(find.text('Added 2 photos to Sunset Trip'), findsOneWidget);
+    expect(find.text('Sunset Trip'), findsOneWidget);
   });
 
   testWidgets('a paused album says it is waiting rather than failing',
@@ -235,6 +235,6 @@ void main() {
     await pumpSheet(tester, id);
 
     expect(find.textContaining('Waiting to send'), findsOneWidget);
-    expect(find.text('Try again'), findsNothing);
+    expect(find.textContaining('Retry'), findsNothing);
   });
 }

@@ -10,46 +10,23 @@ String formatBytes(int bytes) {
   return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB';
 }
 
-String formatRate(double? bytesPerSecond) {
-  if (bytesPerSecond == null) return '';
-  final mb = bytesPerSecond / (1024 * 1024);
-  if (mb >= 1) return '${mb.toStringAsFixed(1)} MB/s';
-  return '${(bytesPerSecond / 1024).round()} KB/s';
+String panelTitle(UploadBatchSnapshot b) {
+  if (b.settled && b.doneCount == b.totalCount) return 'Photos added';
+  if (b.paused != null || b.settled) return 'Upload paused';
+  return 'Adding photos';
 }
 
-// Rounds ETA to avoid a distracting second by second countdown
-String formatEta(Duration? left) {
-  if (left == null) return '';
-  final s = left.inSeconds;
-  if (s < 8) return 'a few seconds left';
-  if (s < 90) return 'about ${(s / 5).round() * 5} seconds left';
-  final m = (s / 60).round();
-  return 'about $m minute${m == 1 ? '' : 's'} left';
-}
+String addedOf(UploadBatchSnapshot b) =>
+    '${b.doneCount} of ${b.totalCount} added';
 
-String sheetTitle(UploadBatchSnapshot b, String? albumName) {
-  final into = albumName == null || albumName.isEmpty ? '' : ' to $albumName';
-  if (b.settled) {
-    if (b.doneCount == 0) return 'Nothing was added';
-    final n = b.doneCount;
-    final what = '$n photo${n == 1 ? '' : 's'}';
-    return b.failedCount == 0 ? 'Added $what$into' : 'Added $what$into';
-  }
-  final n = b.totalCount;
-  return 'Adding $n photo${n == 1 ? '' : 's'}$into';
-}
+String retryLabel(int n) => 'Retry $n photo${n == 1 ? '' : 's'}';
+
+String pillRetry(int n) => '$n to retry';
 
 String? pauseNote(UploadBatchSnapshot b) {
   if (b.paused == null) return null;
   return 'Waiting to send. Your photos are safe on this phone.';
 }
-
-String failureHeadline(int count) =>
-    '$count photo${count == 1 ? '' : 's'} didn’t send.';
-
-String failureBody(int count) => count == 1
-    ? 'The connection dropped. Your photo is still here.'
-    : 'The connection dropped. Your photos are still here.';
 
 // The same undecodable bytes would fail every retry
 String unprocessableHeadline(int count) =>
