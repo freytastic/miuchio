@@ -26,6 +26,10 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<!-- file_picker links the music picker, so Apple asks for this even though the
+	     app never opens it -->
+	<key>NSAppleMusicUsageDescription</key>
+	<string>Miuchio does not use your music library.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Miuchio opens your photo library so you can choose photos to add to an album. Photos are encrypted on this phone before they are uploaded.</string>
 	<key>UIApplicationSceneManifest</key>
