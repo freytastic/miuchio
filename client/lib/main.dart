@@ -31,6 +31,7 @@ import 'package:miuchio/app/sign_in_wiring.dart';
 import 'package:miuchio/crypto/primitives.dart';
 import 'package:miuchio/crypto/uuid_bytes.dart';
 import 'package:miuchio/data/api/account_api.dart';
+import 'package:miuchio/data/api/update_gate.dart';
 import 'package:miuchio/data/api/album_api.dart';
 import 'package:miuchio/data/api/api_client.dart';
 import 'package:miuchio/data/api/avatar_api.dart';
@@ -160,6 +161,8 @@ void main() async {
   } catch (_) {
     // Without the marker the next launch retries the wipe
   }
+  // Every request names the build, so this comes before any of them
+  await UpdateGate.load();
   final labelMap = IdentityLabelMap();
   await labelMap.load();
   final prekeyApi = HttpPrekeyApi(ApiClientPrekeyJsonClient(apiClient));

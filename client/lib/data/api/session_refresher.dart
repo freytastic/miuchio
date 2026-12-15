@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 import 'package:miuchio/data/api/api_error.dart';
+import 'package:miuchio/data/api/update_gate.dart';
 import 'package:miuchio/data/constants.dart';
 import 'package:miuchio/data/storage/storage_service.dart';
 
@@ -29,7 +30,7 @@ class SessionRefresher {
 
   static Future<http.Response> _defaultPost(String refreshToken) => http.post(
         Uri.parse('${AppConstants.baseURL}/auth/otp/refresh'),
-        headers: {'Content-Type': 'application/json'},
+        headers: {'Content-Type': 'application/json', ...UpdateGate.headers},
         body: jsonEncode({'refreshToken': refreshToken}),
       );
 
@@ -67,7 +68,10 @@ class SessionRefresher {
           ? RefreshOutcome.moved
           : RefreshOutcome.rejected;
     }
-    if (res.statusCode != 200) return RefreshOutcome.unavailable;
+    if (res.statusCode != 200) {
+      UpdateGate.observe(ApiError.tryParse(res));
+      return RefreshOutcome.unavailable;
+    }
 
     try {
       final data = jsonDecode(res.body);

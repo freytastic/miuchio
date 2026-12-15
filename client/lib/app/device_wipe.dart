@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:miuchio/data/api/update_gate.dart';
 import 'package:miuchio/data/storage/deletion_marker.dart';
 import 'package:miuchio/data/storage/install_guard.dart';
 import 'package:miuchio/data/storage/secure_storage.dart';
@@ -16,6 +17,7 @@ bool _survivesWipe(String name) =>
     name == kDeletionMarkerName ||
     name == kSessionMovedMarkerName ||
     name == kInstallMarkerName ||
+    name == kMinBuildMarkerName ||
     name.startsWith('com.apple.');
 
 Future<void> emptyDir(Directory dir) async {

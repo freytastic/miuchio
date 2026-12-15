@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:miuchio/data/api/api_error.dart';
+import 'package:miuchio/data/api/update_gate.dart';
 import 'package:miuchio/data/constants.dart';
 import 'package:miuchio/data/storage/install_id.dart' as install;
 import 'package:miuchio/data/storage/storage_service.dart';
@@ -53,12 +54,14 @@ class AuthService {
   Future<OtpRequest> requestOtp(String email) async {
     final response = await _client.post(
       Uri.parse('${AppConstants.baseURL}/auth/otp/request'),
-      headers: {'Content-Type': 'application/json'},
+      headers: {'Content-Type': 'application/json', ...UpdateGate.headers},
       body: jsonEncode({'email': email}),
     );
     if (response.statusCode == 200) return OtpRequest.sent;
-    final limited = response.statusCode == 429 ||
-        (ApiError.tryParse(response)?.isRateLimited ?? false);
+    final error = ApiError.tryParse(response);
+    UpdateGate.observe(error);
+    final limited =
+        response.statusCode == 429 || (error?.isRateLimited ?? false);
     return limited ? OtpRequest.tooMany : OtpRequest.refused;
   }
 
@@ -73,7 +76,7 @@ class AuthService {
       }
       final response = await _client.post(
         url,
-        headers: {'Content-Type': 'application/json'},
+        headers: {'Content-Type': 'application/json', ...UpdateGate.headers},
         body: jsonEncode(body),
       );
 
@@ -97,6 +100,7 @@ class AuthService {
         }
       }
       final error = ApiError.tryParse(response);
+      UpdateGate.observe(error);
       if (error?.code == 'E_ACCOUNT_DELETING') {
         throw const AccountDeletingException();
       }
