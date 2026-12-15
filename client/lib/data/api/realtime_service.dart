@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:web_socket_channel/web_socket_channel.dart';
 import 'package:miuchio/data/api/api_client.dart';
+import 'package:miuchio/data/api/api_error.dart';
 import 'package:miuchio/data/constants.dart';
 import 'package:miuchio/diagnostics/debug_log.dart';
 import 'package:miuchio/diagnostics/trace.dart';
@@ -40,6 +41,12 @@ class RealtimeService {
 
   bool _current(int run) => _active && run == _run;
 
+  // A refused build cannot reconnect until it updates
+  static Duration _retryAfter(Object error) =>
+      error is ApiError && error.isUpdateRequired
+          ? const Duration(minutes: 1)
+          : const Duration(seconds: 3);
+
   Future<void> _connectLoop(int run) async {
     while (_current(run)) {
       try {
@@ -53,7 +60,7 @@ class RealtimeService {
         // Back off before retrying after a connection failure
         final backoff = _backoff = Completer<void>();
         await Future.any(
-            [Future<void>.delayed(const Duration(seconds: 3)), backoff.future]);
+            [Future<void>.delayed(_retryAfter(e)), backoff.future]);
       }
     }
   }

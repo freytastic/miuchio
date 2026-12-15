@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:ui' show ImageFilter, PlatformDispatcher;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:miuchio/data/api/api_error.dart';
 import 'package:miuchio/data/api/error_mapper.dart';
 import 'package:miuchio/data/api/session_refresher.dart';
+import 'package:miuchio/data/api/update_gate.dart';
 import 'package:miuchio/data/storage/media_cache_manager.dart';
 import 'package:miuchio/diagnostics/debug_log.dart';
 import 'package:miuchio/diagnostics/perf_probe.dart';
@@ -15,6 +17,7 @@ import 'package:miuchio/ui/screens/account_deletion_screen.dart';
 import 'package:miuchio/ui/screens/landing_screen.dart';
 import 'package:miuchio/ui/screens/onboarding_screen.dart';
 import 'package:miuchio/ui/shelf/shelf_covers_impl.dart';
+import 'package:miuchio/ui/screens/update_screen.dart';
 import 'package:miuchio/ui/theme/warm_tokens.dart';
 import 'package:miuchio/ui/widgets/default_status_bar.dart';
 
@@ -47,6 +50,8 @@ void installErrorHandlers() {
 }
 
 void showApiError(ApiError err) {
+  // The update screen already covers the app
+  if (err.isUpdateRequired) return;
   final ux = mapApiError(err);
   rootMessengerKey.currentState?.showSnackBar(
     SnackBar(
@@ -93,12 +98,21 @@ class _MiuchioAppState extends State<MiuchioApp> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    unawaited(UpdateGate.check());
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  // Back must not move the screens hidden under the update screen
+  @override
+  Future<bool> didPopRoute() async {
+    if (!UpdateGate.required.value) return false;
+    await SystemNavigator.pop();
+    return true;
   }
 
   // Clear plaintext on background but ignore transient inactive states
@@ -116,6 +130,7 @@ class _MiuchioAppState extends State<MiuchioApp> with WidgetsBindingObserver {
       unawaited(DebugLog.flush());
     } else if (state == AppLifecycleState.resumed) {
       widget.shelfCovers.resume();
+      unawaited(UpdateGate.check());
       // Refresh proactively because an expired session cannot be renewed
       unawaited(SessionRefresher().renewIfDue().catchError(
             (_) => null,
@@ -146,7 +161,7 @@ class _MiuchioAppState extends State<MiuchioApp> with WidgetsBindingObserver {
       builder: (context, child) => DefaultStatusBar(
         child: Stack(
           children: [
-            if (child != null) child,
+            if (child != null) UpdateCover(child: child),
             if (_shielded)
               Positioned.fill(
                 child: BackdropFilter(

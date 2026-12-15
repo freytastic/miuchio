@@ -42,6 +42,12 @@ AppErrorUx mapApiError(ApiError err) {
         action: ErrorRecovery.abortAndReauth,
         isTransient: false,
       );
+    case 'E_UPDATE_REQUIRED':
+      return const AppErrorUx(
+        userMessage: 'Update Miuchio to keep using it.',
+        action: ErrorRecovery.none,
+        isTransient: false,
+      );
     case 'E_FORBIDDEN':
       return const AppErrorUx(
         userMessage: 'You can’t do that in this album.',

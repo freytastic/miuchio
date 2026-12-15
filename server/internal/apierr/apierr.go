@@ -63,6 +63,13 @@ func SessionMoved() *APIError {
 	return &APIError{Code: "E_SESSION_MOVED", HTTPStatus: http.StatusUnauthorized, Message: "account moved to another phone"}
 }
 
+// UpdateRequired carries the oldest build still served, so the app stays
+// blocked offline and unblocks itself once updated
+func UpdateRequired(minBuild int) *APIError {
+	return &APIError{Code: "E_UPDATE_REQUIRED", HTTPStatus: http.StatusUpgradeRequired, Message: "this app version is no longer supported",
+		Detail: map[string]any{"min_build": minBuild}}
+}
+
 func Forbidden(message string) *APIError {
 	return &APIError{Code: "E_FORBIDDEN", HTTPStatus: http.StatusForbidden, Message: message}
 }

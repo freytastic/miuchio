@@ -889,7 +889,7 @@ class _Foot extends StatelessWidget {
                   child: SvgPicture.string(_octocat, width: 14, height: 14),
                 ),
                 const SizedBox(width: 7),
-                Text('Miuchio 1.0 beta', style: Warm.footMark),
+                Text('Miuchio 2.0 beta', style: Warm.footMark),
               ],
             ),
           ),

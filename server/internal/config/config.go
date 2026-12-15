@@ -53,6 +53,10 @@ type Config struct {
 
 	// Proxy header holding the one client address, empty reads the connection
 	ClientIPHeader string
+
+	// Oldest app builds still served, zero serves every build
+	MinAndroidBuild int
+	MinIOSBuild     int
 }
 
 func Load() *Config {
@@ -81,6 +85,8 @@ func Load() *Config {
 		TotalStorageLimit: loadSize("TOTAL_STORAGE_LIMIT_GB", 100, 1<<30),
 		DailyCodeEmails:   int(loadSize("DAILY_CODE_EMAILS", 90, 1)),
 		ClientIPHeader:    loadClientIPHeader(devMode),
+		MinAndroidBuild:   int(loadSize("MIN_ANDROID_BUILD", 0, 1)),
+		MinIOSBuild:       int(loadSize("MIN_IOS_BUILD", 0, 1)),
 	}
 }
 

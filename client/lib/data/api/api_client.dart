@@ -6,6 +6,7 @@ import 'package:miuchio/diagnostics/debug_log.dart';
 import 'package:miuchio/diagnostics/trace.dart';
 import 'api_error.dart';
 import 'session_refresher.dart';
+import 'update_gate.dart';
 
 class ApiClient {
   final StorageService _storage = StorageService();
@@ -30,6 +31,7 @@ class ApiClient {
     final token = await _storage.getToken();
     return {
       'Content-Type': 'application/json',
+      ...UpdateGate.headers,
       if (token != null) 'Authorization': 'Bearer $token',
     };
   }
@@ -118,6 +120,7 @@ class ApiClient {
             route: _routeOf(path));
       }
       final err = ApiError.fromResponse(response);
+      UpdateGate.observe(err);
       final album = _albumIdRe.firstMatch(path)?.group(1);
       if (album != null) {
         if (err.code == 'E_MEMBER_REVOKED') onMemberRevoked?.call(album);
