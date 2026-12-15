@@ -11,7 +11,8 @@ import 'package:miuchio/data/storage/safety_store.dart';
 import 'package:miuchio/e2ee/member_removal.dart';
 import 'package:miuchio/ui/providers/app_state.dart';
 
-import 'photo_sheets.dart';
+import 'album_copy.dart';
+import 'album_panels.dart';
 import 'safety_copy.dart';
 import 'safety_flows.dart';
 
@@ -32,12 +33,12 @@ Future<bool> passAlbumGate(BuildContext context, AlbumModel album,
   final ownerName =
       owner == null ? null : state.memberDisplayName(album.id, owner);
   if (!context.mounted) return false;
-  final choice = await askAlbumGate(context,
+  final choice = await askInvite(context,
       title: state.albumDisplayName(album.id),
       addedBy: ownerName,
       canBlock: owner != null);
 
-  Future<void> leave() async {
+  Future<void> leave(String said) async {
     final albumId = uuidToBytes(album.id);
     final self = album.memberToken;
     if (albumId == null || self == null) return;
@@ -45,10 +46,11 @@ Future<bool> passAlbumGate(BuildContext context, AlbumModel album,
       await removal.leave(albumId, base64.decode(base64.normalize(self)),
           deleteMedia: state.deleteMediaOnLeave);
     } on MemberRemovalException {
-      say(SafetyCopy.gateLeaveFailed);
+      return say(SafetyCopy.gateLeaveFailed);
     } catch (_) {
       // The server already let us go, cleanup retries the local wipe
     }
+    say(said);
   }
 
   switch (choice) {
@@ -58,10 +60,10 @@ Future<bool> passAlbumGate(BuildContext context, AlbumModel album,
     case AlbumGateChoice.block:
       if (await block(api, store,
           albumId: album.id, memberToken: owner!, name: ownerName, say: say)) {
-        await leave();
+        await leave(SafetyCopy.blockedAndLeft);
       }
     case AlbumGateChoice.leave:
-      await leave();
+      await leave(AlbumCopy.left);
     case null:
       break;
   }

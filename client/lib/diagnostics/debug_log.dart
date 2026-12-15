@@ -27,7 +27,8 @@ enum DebugEvent {
   liveConnected('live.connected', DebugLevel.info),
   liveDropped('live.dropped', DebugLevel.warn),
   keystoreFailed('keystore.failed', DebugLevel.error),
-  albumBlocked('album.blocked', DebugLevel.error);
+  albumBlocked('album.blocked', DebugLevel.error),
+  backupFailed('backup.failed', DebugLevel.error);
 
   final String code;
   final DebugLevel level;

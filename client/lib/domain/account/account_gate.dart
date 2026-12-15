@@ -9,6 +9,8 @@ typedef ServerIdentity = ({
   ServerIdentityState state,
   Uint8List? ik,
   Uint8List? lk,
+  // Restores so far, zero when unavailable
+  int generation,
 });
 
 enum AccountGateOutcome {
@@ -26,6 +28,8 @@ enum AccountGateOutcome {
   unclaimedVault,
   // Server state is required for a safe decision
   connectionRequired,
+  // The keys match, but a restore on another phone took them over since
+  moved,
 }
 
 abstract class AccountGate {
@@ -34,9 +38,13 @@ abstract class AccountGate {
     required String authenticatedUserId,
     required Uint8List? localIk,
     required Uint8List? localLk,
+    required int localGeneration,
     // Album keys, sealed catalog entries, or partial erase residue
     required bool hasResidualVault,
     required ServerIdentity server,
+    // A session that has never reached the server may hold keys a restore
+    // replaced, so it cannot open offline
+    required bool sessionChecked,
   }) {
     // A foreign owner overrides every other signal
     if (boundOwner != null && boundOwner != authenticatedUserId) {
@@ -68,7 +76,7 @@ abstract class AccountGate {
     switch (server.state) {
       case ServerIdentityState.unavailable:
         // The owner marker lets an attributed vault open offline
-        return owned
+        return owned && sessionChecked
             ? AccountGateOutcome.proceed
             : AccountGateOutcome.connectionRequired;
 
@@ -83,6 +91,9 @@ abstract class AccountGate {
         final matches =
             _sameBytes(localIk, server.ik) && _sameBytes(localLk, server.lk);
         if (!matches) return AccountGateOutcome.lostDevice;
+        if (localGeneration < server.generation) {
+          return AccountGateOutcome.moved;
+        }
         return owned
             ? AccountGateOutcome.proceed
             : AccountGateOutcome.adoptUnbound;
@@ -98,6 +109,7 @@ abstract class AccountGate {
         AccountGateOutcome.blockedDifferentAccount => false,
         AccountGateOutcome.unclaimedVault => false,
         AccountGateOutcome.connectionRequired => false,
+        AccountGateOutcome.moved => false,
       };
 
   // Refusals discard credentials except when account deletion needs the session
@@ -109,6 +121,7 @@ abstract class AccountGate {
         AccountGateOutcome.blockedDifferentAccount => false,
         AccountGateOutcome.unclaimedVault => false,
         AccountGateOutcome.connectionRequired => false,
+        AccountGateOutcome.moved => false,
       };
 
   // Shelf seeding before runApp requires matching owner and session IDs

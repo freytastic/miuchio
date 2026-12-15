@@ -32,9 +32,6 @@ class _Feed implements ActivityFeed {
   Future<int> unseenCount(ActivityLane lane) async => 0;
 
   @override
-  Future<void> dismiss(String id) async {}
-
-  @override
   Future<void> resolveVerified(SafetyNumberChanged e) async {
     resolved.add(e);
     rows
@@ -144,21 +141,27 @@ void main() {
       child: const MaterialApp(home: NotificationsScreen()),
     ));
     await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('Security'));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> confirm(WidgetTester tester) async {
+    await tester.tap(find.text('All digits match'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Yes, verify'));
+    await tester.pumpAndSettle();
   }
 
   testWidgets('a confirmed match verifies the alerted key and resolves it',
       (tester) async {
     await open(tester);
 
-    await tester.tap(find.text('Compare'));
+    await tester.tap(find.text('Compare codes'));
     await tester.pumpAndSettle();
     expect(trust.numbered.single, alerted,
         reason: 'the digits must be for the key that raised the alarm');
 
-    await tester.tap(find.text('They match'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('They matched'));
-    await tester.pumpAndSettle();
+    await confirm(tester);
 
     final v = trust.verified.single;
     expect(v.ik, alerted);
@@ -166,19 +169,19 @@ void main() {
     expect(v.album, hasLength(16));
     expect(feed.resolved.single.presentedIk, alerted);
 
-    expect(find.text('Compare'), findsNothing);
-    expect(find.text('You compared it and it matched.'), findsOneWidget);
+    expect(find.text('Compare codes'), findsNothing);
+    expect(find.textContaining('matched'), findsOneWidget);
   });
 
   testWidgets('saying the digits did not match resolves nothing',
       (tester) async {
     await open(tester);
 
-    await tester.tap(find.text('Compare'));
+    await tester.tap(find.text('Compare codes'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('They match'));
+    await tester.tap(find.text('They don’t match'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text("They didn't"));
+    await tester.tap(find.text('Close'));
     await tester.pumpAndSettle();
 
     expect(trust.verified, isEmpty);
@@ -192,7 +195,7 @@ void main() {
     await open(tester);
 
     expect(feed.resolved.single.presentedIk, alerted);
-    expect(find.text('Compare'), findsNothing);
+    expect(find.text('Compare codes'), findsNothing);
   });
 
   // Verified in another album while this album still pins the old key: the
@@ -202,7 +205,7 @@ void main() {
     await open(tester);
 
     expect(feed.resolved, isEmpty);
-    expect(find.text('Compare'), findsOneWidget);
+    expect(find.text('Compare codes'), findsOneWidget);
   });
 
   // The album would alarm again after a restart, so Activity must not say
@@ -212,15 +215,12 @@ void main() {
     trust.saveFails = true;
     await open(tester);
 
-    await tester.tap(find.text('Compare'));
+    await tester.tap(find.text('Compare codes'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('They match'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('They matched'));
-    await tester.pumpAndSettle();
+    await confirm(tester);
 
     expect(feed.resolved, isEmpty);
-    expect(find.text('Compare'), findsOneWidget);
+    expect(find.text('Compare codes'), findsOneWidget);
   });
 
   // A failed save moves memory only; reopening must not dismiss durable history
@@ -229,17 +229,14 @@ void main() {
     trust.saveFails = true;
     await open(tester);
 
-    await tester.tap(find.text('Compare'));
+    await tester.tap(find.text('Compare codes'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('They match'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('They matched'));
-    await tester.pumpAndSettle();
+    await confirm(tester);
 
     await tester.pumpWidget(const SizedBox());
     await open(tester);
 
     expect(feed.resolved, isEmpty);
-    expect(find.text('Compare'), findsOneWidget);
+    expect(find.text('Compare codes'), findsOneWidget);
   });
 }

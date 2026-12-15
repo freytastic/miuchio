@@ -12,14 +12,18 @@ import 'package:miuchio/data/storage/storage_service.dart';
 import 'package:miuchio/domain/account/account_deletion.dart' show TerminalWipe;
 import 'package:miuchio/domain/account/account_gate.dart';
 import 'package:miuchio/domain/account/sign_in_gate.dart';
+import 'package:miuchio/domain/backup/backup_writer.dart';
 import 'package:miuchio/ui/screens/account_conflict_screens.dart';
 import 'package:miuchio/ui/screens/erase_installation_flow.dart';
-import 'package:miuchio/ui/screens/start_deletion_flow.dart';
 import 'package:miuchio/data/api/realtime_service.dart';
 import 'package:miuchio/data/api/user_api.dart';
 import 'package:miuchio/e2ee/identity.dart';
 import 'package:miuchio/ui/providers/app_state.dart';
 import 'package:miuchio/ui/screens/main_shell.dart';
+import 'package:miuchio/ui/backup/keys_lost_screen.dart';
+import 'package:miuchio/ui/backup/moved_screen.dart';
+import 'package:miuchio/ui/backup/welcome_back_screen.dart';
+import 'package:miuchio/ui/backup/backup_setup_screen.dart';
 import 'package:miuchio/ui/theme/warm_tokens.dart';
 import 'package:miuchio/ui/widgets/caret_blink.dart';
 import 'package:miuchio/ui/widgets/external_link.dart';
@@ -114,7 +118,9 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       : _emailCtrl.text.trim();
   String get _code => _otpCtrl.text;
 
-  bool get _ready => widget.preview || switch (_phase) {
+  bool get _ready =>
+      widget.preview ||
+      switch (_phase) {
         _Phase.intro => true,
         _Phase.email => _kEmailRe.hasMatch(_email),
         _Phase.otp => _code.length == _kOtpLength,
@@ -157,9 +163,11 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     try {
       final sent = await AuthService().requestOtp(_email);
       if (!mounted) return;
-      if (!sent) {
+      if (sent != OtpRequest.sent) {
         setState(() => _busy = false);
-        _showError('We could not send a code to that address.');
+        _showError(sent == OtpRequest.tooMany
+            ? 'Too many codes sent. Try again in a few minutes.'
+            : 'We could not send a code to that address.');
         return;
       }
       setState(() {
@@ -176,6 +184,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   Future<void> _verify() async {
     final identity = context.read<IdentityService>();
     final gate = context.read<SignInGate>();
+    final backup = context.read<BackupWriter>();
     setState(() => _busy = true);
     // Let the pressed state paint before the request starts
     await WidgetsBinding.instance.endOfFrame;
@@ -201,6 +210,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         return;
       }
 
+      await gate.beginSession();
       await auth.commit(pending, email: _email);
       if (!mounted) return;
 
@@ -215,12 +225,14 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         setState(() => _busy = false);
         switch (outcome) {
           case AccountGateOutcome.lostDevice:
-            _showKeysLost();
+            await _showKeysLost(pending.userId);
           case AccountGateOutcome.blockedDifferentAccount:
           case AccountGateOutcome.unclaimedVault:
             _showBelongsToAnother();
           case AccountGateOutcome.connectionRequired:
             _showError('Couldn’t connect. Try again when you’re online.');
+          case AccountGateOutcome.moved:
+            await presentAccountMoved();
           case AccountGateOutcome.proceed:
           case AccountGateOutcome.adoptUnbound:
           case AccountGateOutcome.newAccount:
@@ -228,6 +240,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         }
         return;
       }
+      backup.admit(pending.userId);
 
       if (outcome == AccountGateOutcome.newAccount) {
         try {
@@ -251,7 +264,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       });
       await Future<void>.delayed(const Duration(milliseconds: 1150));
       if (!mounted) return;
-      _goHome();
+      // A new account sees backup before an empty shelf
+      _goTo(outcome == AccountGateOutcome.newAccount
+          ? const BackupSetupScreen(firstRun: true)
+          : const MainShell());
       // Keep keystore work off the sign in transition
       unawaited(_bootstrapInBackground(identity, messenger));
     } on AccountDeletingException {
@@ -303,11 +319,11 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     } catch (_) {}
   }
 
-  void _goHome() {
+  void _goTo(Widget page) {
     Navigator.of(context).pushAndRemoveUntil(
       PageRouteBuilder(
         transitionDuration: const Duration(milliseconds: 420),
-        pageBuilder: (_, __, ___) => const MainShell(),
+        pageBuilder: (_, __, ___) => page,
         transitionsBuilder: (_, a, __, child) => FadeTransition(
           opacity: CurvedAnimation(parent: a, curve: Curves.easeOutQuad),
           child: child,
@@ -334,20 +350,25 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     ));
   }
 
-  void _showKeysLost() {
-    Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => AccountKeysLostScreen(
-        onDismiss: (_) {
-          Navigator.of(context).pop();
-          _otpCtrl.clear();
-          setState(() {
-            _phase = _Phase.email;
-            _busy = false;
-          });
-        },
-        onDeleteAndStartOver: startDeletionFlow,
-      ),
-    ));
+  Future<void> _showKeysLost(String userId) async {
+    final me = await UserService().getMe();
+    if (!mounted) return;
+    final hasBackup = me?['has_backup'] == true;
+    final here = ModalRoute.of(context);
+    void back(BuildContext _) {
+      Navigator.of(context).popUntil((r) => r == here);
+      _otpCtrl.clear();
+      setState(() {
+        _phase = _Phase.email;
+        _busy = false;
+      });
+    }
+
+    unawaited(Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => hasBackup
+          ? WelcomeBackScreen(userId: userId, onOldPhone: back)
+          : KeysLostScreen(onSignIn: back),
+    )));
   }
 
   void _showError(String message) {
@@ -377,17 +398,15 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     final leadWidth = math.min(Warm.leadMaxWidth, width);
     switch (_phase) {
       case _Phase.intro:
-        final markHeight = math.min(
-            Warm.wordmarkHeight, width / kWordmarkMiuchio.aspect);
+        final markHeight =
+            math.min(Warm.wordmarkHeight, width / kWordmarkMiuchio.aspect);
         return markHeight +
             Warm.headingToLead +
-            laid(const TextSpan(text: _kIntroLead, style: Warm.lead),
-                    leadWidth)
+            laid(const TextSpan(text: _kIntroLead, style: Warm.lead), leadWidth)
                 .height;
       case _Phase.email:
         return Warm.headingToLead +
-            laid(const TextSpan(text: _kEmailLead, style: Warm.lead),
-                    leadWidth)
+            laid(const TextSpan(text: _kEmailLead, style: Warm.lead), leadWidth)
                 .height;
       case _Phase.otp:
       case _Phase.done:
@@ -415,8 +434,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
     final compactCopyBox =
         _phase == _Phase.otp ? _kCompactOtpCopyBox : _kCompactEmailCopyBox;
-    final compactCopyExtent =
-        _kCompactCopyLead + compactCopyBox;
+    final compactCopyExtent = _kCompactCopyLead + compactCopyBox;
     final compactFootBottom = keyboard + 20;
     final compactFootTop =
         size.height - compactFootBottom - _kCompactFootExtent;

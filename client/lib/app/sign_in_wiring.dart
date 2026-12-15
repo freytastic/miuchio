@@ -30,15 +30,22 @@ ServerIdentityReader serverIdentityReader(PrekeyApi prekeys) => () async {
             state: ServerIdentityState.unpublished,
             ik: null,
             lk: null,
+            generation: keys.keyGeneration,
           );
         }
         return (
           state: ServerIdentityState.published,
           ik: keys.ikPub,
           lk: keys.lkPub,
+          generation: keys.keyGeneration,
         );
       } catch (_) {
         // A network failure cannot prove that no identity is published
-        return (state: ServerIdentityState.unavailable, ik: null, lk: null);
+        return (
+          state: ServerIdentityState.unavailable,
+          ik: null,
+          lk: null,
+          generation: 0,
+        );
       }
     };

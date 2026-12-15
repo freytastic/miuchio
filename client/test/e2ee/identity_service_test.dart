@@ -4,6 +4,8 @@ import 'package:cryptography/cryptography.dart' as cg;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:miuchio/crypto/primitives.dart';
 import 'package:miuchio/crypto/wire_format.dart';
+import 'package:miuchio/domain/backup/backup_writer.dart';
+import 'package:miuchio/e2ee/backup_mutations.dart';
 import 'package:miuchio/e2ee/identity.dart';
 import 'package:miuchio/e2ee/identity_label_map.dart';
 import 'package:miuchio/e2ee/prekey_api.dart';
@@ -32,12 +34,14 @@ class _StubPrekeyApi implements PrekeyApi {
     return countResponse;
   }
 
+  // What the server holds: the published identity and the latest SPK
   @override
   Future<OwnKeys> fetchOwnKeys() async => OwnKeys(
-      ikPub: Uint8List(0),
-      lkPub: Uint8List(0),
-      spkPub: Uint8List(0),
-      spkTs: null);
+      ikPub: lastUpsert?['ik_pub'] as Uint8List? ?? Uint8List(0),
+      lkPub: lastUpsert?['lk_pub'] as Uint8List? ?? Uint8List(0),
+      spkPub:
+          (lastRotate ?? lastUpsert)?['spk_pub'] as Uint8List? ?? Uint8List(0),
+      spkTs: (lastRotate ?? lastUpsert)?['spk_ts'] as int?);
 
   @override
   Future<void> replenishOpks(
@@ -99,12 +103,16 @@ class _StubPrekeyApi implements PrekeyApi {
 }
 
 Future<
-    ({
-      IdentityService svc,
-      MockSecureKeyStore store,
-      IdentityLabelMap labels,
-      _StubPrekeyApi api
-    })> _newService({DateTime? now}) async {
+        ({
+          IdentityService svc,
+          MockSecureKeyStore store,
+          IdentityLabelMap labels,
+          _StubPrekeyApi api
+        })>
+    _newService(
+        {DateTime? now,
+        DateTime Function()? clock,
+        BackupMutations? backup}) async {
   final store = MockSecureKeyStore();
   await store.initialize();
   final labels = makeInMemoryLabelMap();
@@ -114,7 +122,8 @@ Future<
     store: store,
     labels: labels,
     api: api,
-    now: now == null ? DateTime.now : () => now,
+    now: clock ?? (now == null ? DateTime.now : () => now),
+    backup: backup,
   );
   return (svc: svc, store: store, labels: labels, api: api);
 }
@@ -348,6 +357,94 @@ void main() {
     test('currentIkPub throws before bootstrap', () async {
       final r = await _newService();
       expect(r.svc.currentIkPub, throwsStateError);
+    });
+  });
+
+  test('a restored phone changes no signed prekey before album keys catch up',
+      () async {
+    final t0 = DateTime.utc(2026, 5, 4, 12);
+    var now = t0;
+    final r = await _newService(clock: () => now);
+    await r.svc.bootstrap();
+    await r.labels.markCatchUpFirst();
+    now = t0.add(const Duration(days: 31));
+
+    await r.svc.settleSpkState();
+    expect(r.api.rotateCalls, 0);
+
+    expect(await r.svc.albumKeysCaughtUp(), isTrue);
+    await r.svc.settleSpkState();
+    expect(r.api.rotateCalls, 1);
+    expect(await r.svc.albumKeysCaughtUp(), isFalse);
+  });
+
+  // The publish gate stands in for BackupWriter.flushNow
+  group('with backup on', () {
+    final t0 = DateTime.utc(2026, 5, 4, 12);
+
+    test('new one time prekeys publish only after an upload holding them',
+        () async {
+      final backup = BackupMutations();
+      final r = await _newService(now: t0, backup: backup);
+      await r.svc.bootstrap();
+      r.api.replenishBatches.clear();
+      r.api.countResponse = 4;
+      int? labelledAtGate;
+      int? publishedAtGate;
+      backup.bindPublishGate(() async {
+        labelledAtGate = r.labels.labelsWithPrefix(kLabelOpkPrefix).length;
+        publishedAtGate = r.api.replenishBatches.length;
+      });
+
+      await r.svc.replenishOpks();
+
+      expect(publishedAtGate, 0);
+      expect(labelledAtGate, kTargetOpkPool - 4 + kBootstrapOpkPool);
+      expect(r.api.replenishBatches, hasLength(1));
+    });
+
+    test('a refused upload keeps new one time prekeys unpublished', () async {
+      final backup = BackupMutations();
+      final r = await _newService(now: t0, backup: backup);
+      await r.svc.bootstrap();
+      r.api.replenishBatches.clear();
+      r.api.countResponse = 4;
+      backup.bindPublishGate(
+          () async => throw const BackupBlocked(BackupAttention.conflict));
+
+      await expectLater(r.svc.replenishOpks(), throwsA(isA<BackupBlocked>()));
+      expect(r.api.replenishBatches, isEmpty);
+    });
+
+    test('a refused upload holds back a signed prekey rotation until recovery',
+        () async {
+      var now = t0;
+      final backup = BackupMutations();
+      final r = await _newService(clock: () => now, backup: backup);
+      await r.svc.bootstrap();
+      now = t0.add(const Duration(days: 31));
+      var refuse = true;
+      var pendingAtGate = false;
+      backup.bindPublishGate(() async {
+        pendingAtGate = r.labels.handleId(kLabelSpkPending) != null;
+        expect(r.api.rotateCalls, 0);
+        if (refuse) throw const BackupBlocked(BackupAttention.conflict);
+      });
+
+      await expectLater(
+          r.svc.ensureSpkRotated(), throwsA(isA<BackupBlocked>()));
+      expect(r.api.rotateCalls, 0);
+      expect(pendingAtGate, isTrue);
+
+      // The server still holds the old key, so recovery drops the pending one
+      // and rotates afresh once uploads work again
+      final dropped = r.labels.handleId(kLabelSpkPending);
+      refuse = false;
+      await r.svc.settleSpkState();
+      expect(r.api.rotateCalls, 1);
+      expect(r.labels.handleId(kLabelSpkPending), isNull);
+      expect(r.labels.handleId(kLabelSpkCurrent), isNot(dropped));
+      expect(r.labels.handleId(kLabelSpkArchived), isNull);
     });
   });
 }

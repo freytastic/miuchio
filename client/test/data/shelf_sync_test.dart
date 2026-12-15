@@ -56,7 +56,7 @@ void main() {
     final catalog = _FakeCatalog([_album('a1')]);
     final applied = <List<String>>[];
 
-    await loadShelf(
+    final listed = await loadShelf(
       catalog: catalog,
       fetch: () async => throw Exception('connection refused'),
       restore: (albums) => applied.add([for (final a in albums) a.id]),
@@ -70,13 +70,14 @@ void main() {
         ],
         reason: 'the shelf must never be blanked by a failed refresh');
     expect(catalog.saves, 0, reason: 'nothing authoritative arrived to save');
+    expect(listed, isFalse, reason: 'a cached shelf may miss albums');
   });
 
   test('a null listing is not treated as an empty shelf', () async {
     final catalog = _FakeCatalog([_album('a1')]);
     final applied = <List<String>>[];
 
-    await loadShelf(
+    final listed = await loadShelf(
       catalog: catalog,
       fetch: () async => null,
       restore: (albums) => applied.add([for (final a in albums) a.id]),
@@ -87,13 +88,14 @@ void main() {
       ['a1']
     ]);
     expect(catalog.saves, 0);
+    expect(listed, isFalse);
   });
 
   test('an authoritative empty listing does clear the shelf', () async {
     final catalog = _FakeCatalog([_album('a1')]);
     final applied = <List<String>>[];
 
-    await loadShelf(
+    final listed = await loadShelf(
       catalog: catalog,
       fetch: () async => <AlbumModel>[],
       restore: (albums) => applied.add([for (final a in albums) a.id]),
@@ -102,6 +104,7 @@ void main() {
 
     expect(applied.last, isEmpty);
     expect(catalog.saves, 0);
+    expect(listed, isTrue);
   });
 
   // Incomplete local restores must not create false departure events

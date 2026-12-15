@@ -14,6 +14,12 @@ const String kInitialOpksPublishedKey =
     'miuchio.identity.initial_opks_published';
 // Server timestamp that a recovery rotation must exceed
 const String kIdentitySpkConflictKey = 'miuchio.identity.spk_conflict_ts';
+// Set by a restore: album keys catch up before any SPK change, so wraps to a
+// restored SPK open before rotation retires it
+const String kIdentityCatchUpFirstKey = 'miuchio.identity.catch_up_first';
+// The account's restore count when these keys arrived. A restore elsewhere
+// moves the server past it, which is how stale copies of the keys are refused
+const String kIdentityKeyGenerationKey = 'miuchio.identity.key_generation';
 
 const String kLabelIK = 'miuchio.ik';
 const String kLabelLK = 'miuchio.lk';
@@ -131,6 +137,21 @@ class IdentityLabelMap {
 
   Future<void> clearSpkConflict() => _kv.delete(kIdentitySpkConflictKey);
 
+  Future<bool> isCatchUpFirst() async =>
+      (await _kv.read(kIdentityCatchUpFirstKey)) == 'true';
+
+  Future<void> markCatchUpFirst() =>
+      _kv.write(kIdentityCatchUpFirstKey, 'true');
+
+  Future<void> clearCatchUpFirst() => _kv.delete(kIdentityCatchUpFirstKey);
+
+  // Keys never restored predate every restore
+  Future<int> keyGeneration() async =>
+      int.tryParse(await _kv.read(kIdentityKeyGenerationKey) ?? '') ?? 0;
+
+  Future<void> setKeyGeneration(int generation) =>
+      _kv.write(kIdentityKeyGenerationKey, generation.toString());
+
   Future<void> clearAll() async {
     _requireLoaded();
     _map = {};
@@ -139,6 +160,8 @@ class IdentityLabelMap {
     await _kv.delete(kIdentityPublishedKey);
     await _kv.delete(kInitialOpksPublishedKey);
     await _kv.delete(kIdentitySpkConflictKey);
+    await _kv.delete(kIdentityCatchUpFirstKey);
+    await _kv.delete(kIdentityKeyGenerationKey);
   }
 
   Future<void> _persist() => _kv.write(kIdentityLabelMapKey, jsonEncode(_map));

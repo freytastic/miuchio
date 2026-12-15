@@ -110,7 +110,9 @@ abstract class Hkdf {
     final hkdf = cg.Hkdf(hmac: cg.Hmac.sha256(), outputLength: length);
     final out = await hkdf.deriveKey(
       secretKey: cg.SecretKey(ikm),
-      nonce: salt,
+      // Android's HMAC refuses an empty key. RFC 5869 reads a missing salt as
+      // 32 zero bytes, which HMAC pads to the same key, so output is unchanged
+      nonce: salt.isEmpty ? Uint8List(32) : salt,
       info: info,
     );
     return Uint8List.fromList(await out.extractBytes());

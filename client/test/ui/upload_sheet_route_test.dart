@@ -107,8 +107,8 @@ void main() {
 
     expect(model.state.batch(id), isNotNull,
         reason: 'the sheet already owns this batch, even before it builds');
-    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
-    await tester.pump(const Duration(milliseconds: 1300));
+    expect(find.text('Photos added'), findsOneWidget);
+    await tester.tap(find.text('Done'));
     await tester.pumpAndSettle();
   });
 
@@ -123,12 +123,12 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(model.state.batch(id), isNotNull);
-    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
-    await tester.pump(const Duration(milliseconds: 1300));
+    expect(find.text('Photos added'), findsOneWidget);
+    await tester.tap(find.text('Done'));
     await tester.pumpAndSettle();
   });
 
-  testWidgets('a fully added batch closes its sheet and releases the batch',
+  testWidgets('Done on a fully added batch releases the batch',
       (tester) async {
     uploader.holdFile = Completer<void>();
     final id = model.startBatch(albumId: _album, sources: pick(2));
@@ -138,7 +138,7 @@ void main() {
     uploader.holdFile!.complete();
     await tester.pumpAndSettle();
 
-    await tester.pump(const Duration(milliseconds: 1300));
+    await tester.tap(find.text('Done'));
     await tester.pumpAndSettle();
 
     expect(find.byType(UploadSheet), findsNothing);
@@ -152,7 +152,7 @@ void main() {
     await tester.pump(Duration.zero);
     await pumpHost(tester, id);
 
-    await tester.pump(const Duration(milliseconds: 1300));
+    await tester.tap(find.text('Done'));
     await tester.pumpAndSettle();
 
     expect(model.state.batch(id), isNotNull,

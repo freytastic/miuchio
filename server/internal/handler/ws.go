@@ -13,18 +13,18 @@ import (
 	"github.com/google/uuid"
 )
 
-type accountStatus interface {
-	Active(ctx context.Context, id uuid.UUID) (bool, error)
+type sessionStatus interface {
+	Live(ctx context.Context, userID, sessionID uuid.UUID) (bool, error)
 }
 
 type WSHandler struct {
 	hub      *ws.Hub
 	tickets  ws.Tickets
-	accounts accountStatus
+	sessions sessionStatus
 }
 
-func NewWSHandler(hub *ws.Hub, tickets ws.Tickets, accounts accountStatus) *WSHandler {
-	return &WSHandler{hub: hub, tickets: tickets, accounts: accounts}
+func NewWSHandler(hub *ws.Hub, tickets ws.Tickets, sessions sessionStatus) *WSHandler {
+	return &WSHandler{hub: hub, tickets: tickets, sessions: sessions}
 }
 
 // IssueTicket handles POST /api/v1/ws-ticket
@@ -35,7 +35,12 @@ func (h *WSHandler) IssueTicket(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ticket, expiresAt, err := h.tickets.Issue(r.Context(), userID)
+	sessionID, ok := middleware.GetSessionID(r.Context())
+	if !ok {
+		apierr.Write(w, r, apierr.Auth("authentication required"))
+		return
+	}
+	ticket, expiresAt, err := h.tickets.Issue(r.Context(), userID, sessionID)
 	if err != nil {
 		apierr.Write(w, r, apierr.Internal("failed to issue ws ticket").WithCause(err))
 		return
@@ -55,18 +60,19 @@ func (h *WSHandler) ServeWS(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, r, apierr.Auth("missing ticket"))
 		return
 	}
-	userID, ok := h.tickets.Consume(r.Context(), ticket)
+	userID, sessionID, ok := h.tickets.Consume(r.Context(), ticket)
 	if !ok {
 		apierr.Write(w, r, apierr.Auth("invalid or expired ticket"))
 		return
 	}
-	// A ticket issued before a suspension or deletion must not open a socket
-	active, err := h.accounts.Active(r.Context(), userID)
+	// A ticket issued before a suspension, deletion or restore elsewhere must
+	// not open a socket
+	live, err := h.sessions.Live(r.Context(), userID, sessionID)
 	if err != nil {
-		apierr.Write(w, r, apierr.Internal("failed to check account").WithCause(err))
+		apierr.Write(w, r, apierr.Internal("failed to check session").WithCause(err))
 		return
 	}
-	if !active {
+	if !live {
 		apierr.Write(w, r, apierr.Auth("invalid or expired ticket"))
 		return
 	}
@@ -79,6 +85,13 @@ func (h *WSHandler) ServeWS(w http.ResponseWriter, r *http.Request) {
 	}
 	conn := ws.NewConn(userID, wsConn, h.hub)
 	h.hub.Register(userID, conn)
+	// A session ended between the check and Register had its Disconnect run
+	// before this socket was listed, so check again now that it is
+	if live, err := h.sessions.Live(r.Context(), userID, sessionID); err != nil || !live {
+		h.hub.Unregister(userID, conn)
+		wsConn.Close(websocket.StatusPolicyViolation, "session ended")
+		return
+	}
 	conn.Run(r.Context())
 }
 

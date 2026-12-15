@@ -82,7 +82,7 @@ void main() {
     final tail = _id(0x05);
     final processed = <int>[];
 
-    await syncAlbumKeys(
+    final all = await syncAlbumKeys(
       appState: appState,
       albumIds: [bad, good, tail],
       catchUp: (batch) async {
@@ -92,6 +92,8 @@ void main() {
     );
 
     expect(processed, containsAll(<int>[0x03, 0x04, 0x05]));
+    // A restored phone keeps holding SPK changes on this
+    expect(all, isFalse);
     expect(appState.isSyncing(uuidStringFromBytes(bad)), isFalse);
     expect(appState.isSyncing(uuidStringFromBytes(good)), isFalse);
     expect(appState.isSyncing(uuidStringFromBytes(tail)), isFalse);

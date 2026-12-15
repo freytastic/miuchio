@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/freytastic/miuchio/internal/middleware"
 	"github.com/freytastic/miuchio/internal/ws"
 	"github.com/google/uuid"
@@ -19,11 +22,12 @@ type mockTickets struct {
 	consumeFunc func(ctx context.Context, ticket string) (uuid.UUID, bool)
 }
 
-func (m *mockTickets) Issue(ctx context.Context, userID uuid.UUID) (string, time.Time, error) {
+func (m *mockTickets) Issue(ctx context.Context, userID, _ uuid.UUID) (string, time.Time, error) {
 	return m.issueFunc(ctx, userID)
 }
-func (m *mockTickets) Consume(ctx context.Context, ticket string) (uuid.UUID, bool) {
-	return m.consumeFunc(ctx, ticket)
+func (m *mockTickets) Consume(ctx context.Context, ticket string) (uuid.UUID, uuid.UUID, bool) {
+	id, ok := m.consumeFunc(ctx, ticket)
+	return id, uuid.New(), ok
 }
 
 func newTestWSHandler() *WSHandler {
@@ -39,15 +43,16 @@ func newTestWSHandler() *WSHandler {
 			}
 			return uuid.Nil, false
 		},
-	}, activeAccounts{})
+	}, liveSessions{})
 }
 
-type activeAccounts struct{}
+type liveSessions struct{}
 
-func (activeAccounts) Active(context.Context, uuid.UUID) (bool, error) { return true, nil }
+func (liveSessions) Live(context.Context, uuid.UUID, uuid.UUID) (bool, error) { return true, nil }
 
 func withUserCtx(r *http.Request, userID uuid.UUID) *http.Request {
 	ctx := context.WithValue(r.Context(), middleware.UserIDKey, userID)
+	ctx = context.WithValue(ctx, middleware.SessionIDKey, uuid.New())
 	return r.WithContext(ctx)
 }
 
@@ -113,5 +118,37 @@ func TestServeWS_ConsumedTicket_Returns401OnSecondUse(t *testing.T) {
 	h.ServeWS(w2, httptest.NewRequest(http.MethodGet, "/api/v1/ws?ticket=valid-ticket", nil))
 	if w2.Code != http.StatusUnauthorized {
 		t.Errorf("second use: got %d, want 401", w2.Code)
+	}
+}
+
+type endsAfterFirstCheck struct{ checks atomic.Int32 }
+
+func (s *endsAfterFirstCheck) Live(context.Context, uuid.UUID, uuid.UUID) (bool, error) {
+	return s.checks.Add(1) == 1, nil
+}
+
+// A restore elsewhere can end the session between the first check and
+// Register, the socket must still close
+func TestServeWS_SessionEndedBeforeRegisterClosesSocket(t *testing.T) {
+	sessions := &endsAfterFirstCheck{}
+	h := NewWSHandler(ws.NewHub(), &mockTickets{
+		consumeFunc: func(context.Context, string) (uuid.UUID, bool) { return uuid.New(), true },
+	}, sessions)
+	srv := httptest.NewServer(http.HandlerFunc(h.ServeWS))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"?ticket=t", nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer c.CloseNow()
+	_, _, err = c.Read(ctx)
+	if websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+		t.Fatalf("read = %v, want a policy violation close", err)
+	}
+	if got := sessions.checks.Load(); got != 2 {
+		t.Fatalf("session checked %d times, want 2", got)
 	}
 }

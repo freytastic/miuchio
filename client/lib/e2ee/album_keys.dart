@@ -5,16 +5,21 @@ import 'dart:typed_data';
 import 'package:miuchio/secure_store/key_handle.dart';
 import 'package:miuchio/secure_store/secure_key_store.dart';
 
+import 'backup_bundle.dart';
+import 'backup_mutations.dart';
+
 const String kAlbumLabelPrefix = 'miuchio.album.';
 
 class AlbumKeyStore {
   final SecureKeyStore _store;
+  final BackupMutations _mutations;
 
   // hex(albumId) -> { epoch -> KeyHandle }
   final Map<String, Map<int, KeyHandle>> _present = {};
   Future<void>? _initFuture;
 
-  AlbumKeyStore(this._store);
+  AlbumKeyStore(this._store, {BackupMutations? mutations})
+      : _mutations = mutations ?? BackupMutations();
 
   // Per epoch, not per sync, so a landed key opens its photos even when a
   // later epoch fails. Sync so generations are current when a sync returns
@@ -27,6 +32,12 @@ class AlbumKeyStore {
       _initFuture = null;
       throw e;
     });
+  }
+
+  // After a restore or cleanup changed the store underneath
+  Future<void> reload() {
+    _initFuture = null;
+    return initialize();
   }
 
   Future<void> _rebuildPresence() async {
@@ -63,8 +74,10 @@ class AlbumKeyStore {
     if (_closed) throw StateError('album key store is closed');
     final hex = _hex(albumId);
     final label = '$kAlbumLabelPrefix$hex.mk.$epoch';
-    final h = await _store.put(label, mk);
-    _present.putIfAbsent(hex, () => {})[epoch] = h;
+    await _mutations.run(() async {
+      final h = await _store.put(label, mk);
+      _present.putIfAbsent(hex, () => {})[epoch] = h;
+    });
     _installed.add(albumId);
   }
 
@@ -123,18 +136,43 @@ class AlbumKeyStore {
     final hex = _hex(albumId);
     final handles = _present[hex];
     if (handles == null) return;
-    // Keep failed deletions in the map for retry
-    for (final epoch in handles.keys.toList()) {
-      final h = handles[epoch];
-      if (h == null) continue;
-      try {
-        await _store.delete(h);
-      } on KeyNotFoundException {
-        // A wipe running alongside got there first
+    await _mutations.run(() async {
+      // Keep failed deletions in the map for retry
+      for (final epoch in handles.keys.toList()) {
+        final h = handles[epoch];
+        if (h == null) continue;
+        try {
+          await _store.delete(h);
+        } on KeyNotFoundException {
+          // A wipe running alongside got there first
+        }
+        handles.remove(epoch);
       }
-      handles.remove(epoch);
+      _present.remove(hex);
+    });
+  }
+
+  // Copies every key out of the store, read inside a backup snapshot
+  Future<List<BackupAlbumKey>> exportKeys() async {
+    await initialize();
+    final out = <BackupAlbumKey>[];
+    try {
+      for (final album in _present.entries.toList()) {
+        for (final e in album.value.entries.toList()) {
+          out.add(BackupAlbumKey(
+            albumHex: album.key,
+            epoch: e.key,
+            mk: await _store.use(e.value, (b) async => Uint8List.fromList(b)),
+          ));
+        }
+      }
+    } catch (_) {
+      for (final k in out) {
+        k.mk.fillRange(0, k.mk.length, 0);
+      }
+      rethrow;
     }
-    _present.remove(hex);
+    return out;
   }
 
   // Overlapping callbacks share one MK read until the last callback releases it

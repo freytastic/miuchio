@@ -1,11 +1,14 @@
 // Crockford base32 miuchio_id. Must fold exactly like Normalize in
 // server/internal/handle, shared vectors live in handle_test.dart
 
-const _alphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+const kCrockfordAlphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 const handleLength = 8;
 
+String normalizeHandle(String input) =>
+    foldCrockford(input, handleLength, 'invalid miuchio_id handle');
+
 // Drops dashes and whitespace, upper cases, folds I and L to 1 and O to 0
-String normalizeHandle(String input) {
+String foldCrockford(String input, int length, String error) {
   final out = StringBuffer();
   for (final rune in input.runes) {
     var c = rune;
@@ -19,17 +22,11 @@ String normalizeHandle(String input) {
       c = 0x30;
     }
     final ch = String.fromCharCode(c);
-    if (!_alphabet.contains(ch)) {
-      throw const FormatException('invalid miuchio_id handle');
-    }
+    if (!kCrockfordAlphabet.contains(ch)) throw FormatException(error);
     out.write(ch);
-    if (out.length > handleLength) {
-      throw const FormatException('invalid miuchio_id handle');
-    }
+    if (out.length > length) throw FormatException(error);
   }
-  if (out.length != handleLength) {
-    throw const FormatException('invalid miuchio_id handle');
-  }
+  if (out.length != length) throw FormatException(error);
   return out.toString();
 }
 

@@ -114,7 +114,6 @@ void main() {
       final e = events.single as MemberJoined;
       expect(e.memberToken, 'noor');
       expect(e.lane, ActivityLane.security);
-      expect(e.needsDecision, isFalse);
     });
 
     // Revocation commits before rotation, which may remain owed
@@ -163,7 +162,6 @@ void main() {
       final e = events.single as InvitedToAlbum;
       expect(e.albumId, 'b');
       expect(e.lane, ActivityLane.security);
-      expect(e.needsDecision, isTrue);
     });
 
     test('an album you created yourself is not an invitation', () {
@@ -215,7 +213,6 @@ void main() {
       final e = events.single as RemovedFromAlbum;
       expect(e.albumId, 'b');
       expect(e.lane, ActivityLane.security);
-      expect(e.needsDecision, isTrue);
     });
   });
 

@@ -14,10 +14,10 @@ import 'package:miuchio/ui/album/add_people_sheet.dart';
 import 'package:miuchio/ui/album/album_copy.dart';
 import 'package:miuchio/ui/album/member_avatars.dart';
 import 'package:miuchio/ui/people/people_screen.dart';
+import 'package:miuchio/ui/people/security_code.dart';
 import 'package:miuchio/ui/providers/app_state.dart';
 import 'package:miuchio/ui/theme/warm_tokens.dart';
 import 'package:miuchio/ui/widgets/member_face.dart';
-import 'package:miuchio/ui/widgets/safety_number_sheet.dart';
 
 // One person across albums, grouped by key on this phone only
 class _Person {
@@ -145,31 +145,23 @@ class _Roster {
     if (!context.mounted) return;
     final title = state.albumDisplayName(first.albumId) ?? 'an album';
     Future<void>? verifying;
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Warm.ground,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
-      builder: (_) => SafetyNumberSheet(
-        displayName: entry.name,
-        digits: digits,
-        state: entry.trust,
-        subtitle: withInvites ? title : 'Code for $title',
-        face: _face(p, 46),
-        onVerify: () {
-          verifying = () async {
-            try {
-              await trust.markVerified(
-                  albumId: albumBytes,
-                  memberToken: first.token,
-                  peerIkPub: p.ik);
-            } on VerificationNotSaved {
-              // Session trust survives, but a restart restores the alarm
-            }
-          }();
-        },
-      ),
+    await showSecurityCode(
+      context,
+      name: entry.name,
+      digits: digits,
+      state: entry.trust,
+      subtitle: withInvites ? title : 'Code for $title',
+      face: _face(p, 46),
+      onVerify: () {
+        verifying = () async {
+          try {
+            await trust.markVerified(
+                albumId: albumBytes, memberToken: first.token, peerIkPub: p.ik);
+          } on VerificationNotSaved {
+            // Session trust survives, but a restart restores the alarm
+          }
+        }();
+      },
     );
     await verifying?.catchError((_) {});
   }
@@ -223,8 +215,15 @@ Future<void> openAlbumPeople(BuildContext context, AlbumModel album,
       load: roster.load,
       onOpen: (e) => roster.open(context, e),
       onAdd: admin ? add : null,
-      note:
-          admin ? null : 'Only the owner can add people.',
+      note: admin ? null : 'Only the owner can add people.',
+      myFace: MemberFace(
+        albumId: album.id,
+        token: album.memberToken ?? '',
+        name: state.memberDisplayName(album.id, album.memberToken ?? ''),
+        size: 40,
+        style: Warm.acFace.copyWith(fontSize: 40 * 0.36),
+      ),
+      iOwn: admin,
     ),
   ));
 }

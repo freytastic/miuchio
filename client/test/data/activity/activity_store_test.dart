@@ -88,52 +88,6 @@ void main() {
     expect(back.previews.single.epochTag, 2);
   });
 
-  group('dismissal', () {
-    SafetyNumberChanged trust(String id) => SafetyNumberChanged(
-        id: id, albumId: 'album-1', at: at, peerToken: 'noor');
-
-    test('a dismissed card reads back as dismissed', () async {
-      await store.record([trust('t1'), trust('t2')]);
-      await store.dismiss('t1');
-
-      final rows = {for (final r in await store.read()) r.event.id: r};
-      expect(rows['t1']!.dismissed, isTrue);
-      expect(rows['t2']!.dismissed, isFalse);
-    });
-
-    test('survives a restart', () async {
-      await store.record([trust('t1')]);
-      await store.dismiss('t1');
-      await store.close();
-      store = await ActivityStore.open(cacheRootKey: key, dir: dir);
-
-      expect((await store.read()).single.dismissed, isTrue);
-    });
-
-    test('re-recording does not bring the card back', () async {
-      await store.record([trust('t1')]);
-      await store.dismiss('t1');
-      await store.record([trust('t1')]);
-
-      expect((await store.read()).single.dismissed, isTrue);
-    });
-
-    test('a database from before dismissal is upgraded in place', () async {
-      await store.record([trust('t1')]);
-      await store.close();
-      final path = '${dir.path}/activity.db';
-      final old = await databaseFactory.openDatabase(path);
-      await old.execute('ALTER TABLE activity DROP COLUMN dismissed');
-      await old.setVersion(1);
-      await old.close();
-
-      store = await ActivityStore.open(cacheRootKey: key, dir: dir);
-      expect((await store.read()).single.dismissed, isFalse);
-      await store.dismiss('t1');
-      expect((await store.read()).single.dismissed, isTrue);
-    });
-  });
-
   group('rewriting a row', () {
     MemberLeft left(String id, String album, {bool pending = true}) =>
         MemberLeft(
@@ -156,7 +110,7 @@ void main() {
       expect(rows['l2']!.rotationPending, isTrue);
     });
 
-    test('settling keeps read and dismissed state', () async {
+    test('settling keeps read state', () async {
       await store.record([left('l1', 'a')]);
       await store.markSeen(['l1']);
       await store.settleRotation('a');

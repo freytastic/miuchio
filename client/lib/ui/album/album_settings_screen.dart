@@ -6,7 +6,6 @@ import 'package:image_picker/image_picker.dart';
 import 'package:miuchio/data/api/album_api.dart';
 import 'package:miuchio/data/models/album_model.dart';
 import 'package:miuchio/data/native/image_transcoder.dart';
-import 'package:miuchio/data/storage/media_cache_manager.dart';
 import 'package:miuchio/data/storage/picked_file.dart';
 import 'package:miuchio/domain/albums/cover_setter.dart';
 import 'package:miuchio/e2ee/cover_image.dart';
@@ -22,9 +21,6 @@ import 'package:provider/provider.dart';
 
 import 'album_copy.dart';
 import 'cover_picker.dart';
-import 'photo_sheets.dart';
-
-enum _CoverSource { album, phone }
 
 // Everything about one album in one place. Owners also choose the cover,
 // rename and add people. Leaving or deleting closes this page first, since
@@ -116,67 +112,37 @@ class _AlbumSettingsScreenState extends State<AlbumSettingsScreen>
   }
 
   Future<void> _changeCover() async {
-    final hasPhotos = widget.photos.any((r) => r.hasThumb);
-    final source = await askChoice<_CoverSource>(
-      context,
-      title: AlbumCopy.changeCover,
-      choices: [
-        if (hasPhotos)
-          const SheetChoice(_CoverSource.album, Icons.photo_library_outlined,
-              AlbumCopy.coverFromAlbum),
-        const SheetChoice(_CoverSource.phone,
-            Icons.add_photo_alternate_outlined, AlbumCopy.coverFromPhone),
-      ],
-    );
-    if (!mounted) return;
-    switch (source) {
-      case _CoverSource.album:
-        await _fromAlbum();
-      case _CoverSource.phone:
-        await _fromPhone();
-      case null:
-        break;
-    }
-  }
-
-  Future<void> _fromAlbum() async {
     final setter = context.read<CoverSetter>();
-    final mediaId = await CoverPicker.show(
+    final state = context.read<AppState>();
+    final album = _album(state);
+    final choice = await changeCover(
       context,
+      album: album,
       photos: widget.photos,
-      cache: context.read<MediaCacheManager>(),
-      current: _album(context.read<AppState>()).cover?.mediaId,
+      current: album.cover?.mediaId,
+      fromPhone: _fromPhone,
     );
-    if (mediaId == null || !mounted) return;
-    await _run(() => setter.usePhoto(_id, mediaId));
+    if (choice == null || !mounted) return;
+    final mediaId = choice.mediaId;
+    final image = choice.image;
+    await _run(() async {
+      if (mediaId != null) return setter.usePhoto(_id, mediaId);
+      if (!await setter.useImage(_id, image!)) throw StateError('no album key');
+    });
   }
 
-  // Cleaned of location and camera details before it is sealed
-  Future<void> _fromPhone() async {
-    final setter = context.read<CoverSetter>();
-    final messenger = ScaffoldMessenger.of(context);
+  // Cleaned of location and camera details before it is sealed. Throws when
+  // the photo can't be used
+  Future<Uint8List?> _fromPhone() async {
     final picked = await ImagePicker().pickImage(source: ImageSource.gallery);
-    if (picked == null || !mounted) return;
-    setState(() => _busy = true);
-    Uint8List? jpeg;
+    if (picked == null) return null;
     try {
-      jpeg = await CoverImage.prepare(await picked.readAsBytes(),
+      return await CoverImage.prepare(await picked.readAsBytes(),
           transcode: platformImageTranscoder);
-    } catch (_) {
-      messenger.showSnackBar(const SnackBar(
-        content: Text(AlbumCopy.coverUnusable),
-        behavior: SnackBarBehavior.floating,
-      ));
     } finally {
       unawaited(pickerCacheRoots()
           .then((roots) => discardPickedFile(picked.path, roots)));
-      if (mounted) setState(() => _busy = false);
     }
-    final ready = jpeg;
-    if (ready == null || !mounted) return;
-    await _run(() async {
-      if (!await setter.useImage(_id, ready)) throw StateError('no album key');
-    });
   }
 
   void _leaveOrDelete() {
@@ -201,9 +167,8 @@ class _AlbumSettingsScreenState extends State<AlbumSettingsScreen>
     final listed = state.albums.any((a) => a.id == _id);
     final owner = listed ? album.myRole == 'admin' : widget.owner;
     // Like uploads, a cover waits until the album's newest key is in place
-    final locked = _busy ||
-        album.rotationRequired ||
-        state.keyBlockFor(album.id) != null;
+    final locked =
+        _busy || album.rotationRequired || state.keyBlockFor(album.id) != null;
     _developIfNew(album.cover?.coverId);
 
     return AnnotatedRegion<SystemUiOverlayStyle>(

@@ -2,8 +2,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:miuchio/ui/widgets/pressable_scale.dart';
 import 'package:provider/provider.dart';
-import 'package:miuchio/ui/widgets/foot_bar.dart';
 import 'package:miuchio/data/api/album_api.dart';
 import 'package:miuchio/data/api/api_client.dart';
 import 'package:miuchio/data/api/media_api.dart';
@@ -150,7 +150,8 @@ void main() {
   testWidgets('uploads are disabled while an album is blocked', (tester) async {
     await _pumpScreen(tester, block: _block(EpochBlockReason.signerMismatch));
 
-    final add = tester.widget<MakeButton>(find.byType(MakeButton));
+    final add = tester
+        .widget<PressableScale>(find.byKey(const Key('album-first-add')));
     expect(add.onTap, isNull,
         reason: 'a photo sealed now could go under a key we refused to trust');
   });
@@ -158,7 +159,8 @@ void main() {
   testWidgets('an unblocked album keeps uploading', (tester) async {
     await _pumpScreen(tester);
 
-    final add = tester.widget<MakeButton>(find.byType(MakeButton));
+    final add = tester
+        .widget<PressableScale>(find.byKey(const Key('album-first-add')));
     expect(add.onTap, isNotNull);
   });
 }

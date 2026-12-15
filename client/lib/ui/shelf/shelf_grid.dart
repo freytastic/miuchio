@@ -257,7 +257,7 @@ class _ShelfCardState extends State<_ShelfCard> {
         await people?.call(widget.album);
       case ShelfPeekAction.rename:
         final messenger = ScaffoldMessenger.of(context);
-        if (await renameAlbum(context, albumId: widget.album.id) == false) {
+        if (await renameAlbum(context, album: widget.album) == false) {
           messenger.showSnackBar(
               const SnackBar(content: Text(AlbumCopy.renameFailed)));
         }

@@ -13,19 +13,21 @@ import 'package:miuchio/domain/avatar/avatar_publisher.dart';
 import 'package:miuchio/ui/album/album_copy.dart';
 import 'package:miuchio/ui/album/album_rename.dart';
 import 'package:miuchio/ui/providers/app_state.dart';
+import 'package:miuchio/ui/shelf/album_chooser.dart';
 import 'package:miuchio/ui/shelf/album_print.dart';
+import 'package:miuchio/ui/backup/backup_note.dart';
 import 'package:miuchio/ui/shelf/develop_store.dart';
 import 'package:miuchio/ui/shelf/print_style.dart';
 import 'package:miuchio/ui/shelf/shelf_bench.dart';
 import 'package:miuchio/ui/shelf/shelf_copy.dart';
 import 'package:miuchio/ui/shelf/shelf_data.dart';
+import 'package:miuchio/ui/shelf/shelf_dock.dart';
 import 'package:miuchio/ui/shelf/shelf_layout.dart';
 import 'package:miuchio/ui/shelf/shelf_peek.dart';
 import 'package:miuchio/ui/shelf/shelf_view_preference.dart';
 import 'package:miuchio/ui/shelf/still_print.dart';
 import 'package:miuchio/ui/theme/warm_tokens.dart';
 import 'package:miuchio/ui/widgets/foot_bar.dart';
-import 'package:miuchio/ui/widgets/member_face.dart';
 import 'package:miuchio/ui/widgets/print_card.dart';
 import 'package:miuchio/ui/widgets/upload_pill.dart';
 
@@ -36,8 +38,7 @@ class ShelfScreen extends StatefulWidget {
   final VoidCallback? onOpenProfile;
   final Future<void> Function(AlbumModel album)? onOpenAlbum;
   final VoidCallback? onCreateAlbum;
-  // The + button, which may offer more than a new album
-  final VoidCallback? onMake;
+  final Future<void> Function(AlbumModel album)? onAddTo;
   final VoidCallback? onOpenActivity;
   final Future<void> Function(AlbumModel album)? onOpenPeople;
 
@@ -46,7 +47,7 @@ class ShelfScreen extends StatefulWidget {
     this.onOpenProfile,
     this.onOpenAlbum,
     this.onCreateAlbum,
-    this.onMake,
+    this.onAddTo,
     this.onOpenActivity,
     this.onOpenPeople,
   });
@@ -81,6 +82,8 @@ class _ShelfScreenState extends State<ShelfScreen>
       vsync: this, duration: Warm.develop, visible: () => _current);
 
   bool _current = true;
+
+  DockAdd _add = DockAdd.off;
 
   @override
   void didChangeDependencies() {
@@ -151,6 +154,16 @@ class _ShelfScreenState extends State<ShelfScreen>
     await widget.onOpenAlbum?.call(album);
   }
 
+  void _setAdd(DockAdd add) {
+    if (_add != add) setState(() => _add = add);
+  }
+
+  void _make(List<AlbumModel> albums) {
+    if (_add != DockAdd.off) return _setAdd(DockAdd.off);
+    if (albums.isEmpty) return widget.onCreateAlbum?.call();
+    _setAdd(DockAdd.menu);
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
@@ -173,45 +186,106 @@ class _ShelfScreenState extends State<ShelfScreen>
     _develop.retain({for (final a in albums) a.id});
     final headline = headlineFor(entries);
 
+    final photo = context.select<OwnAvatarStore?, Uint8List?>(
+        (o) => o?.state == OwnAvatarState.set ? o?.jpeg : null);
+    final adding = _add != DockAdd.off;
+
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: Warm.overlayOnGround,
-      child: Scaffold(
-        backgroundColor: Warm.ground,
-        body: Stack(
-          children: [
-            const _Ground(),
-            _Scroll(
-              key: Fx.bench ? ValueKey(_benchRound) : null,
-              controller: _benchScroll,
-              view: view,
-              albums: albums,
-              headline: headline,
-              unseenFor: _unseenFor,
-              develop: _develop,
-              entered: _entered,
-              onSetView: _setView,
-              onOpenProfile: widget.onOpenProfile,
-              onOpenAlbum: _open,
-              onCreateAlbum: widget.onCreateAlbum,
-            ),
-            const _BarScrim(),
-            _Bar(
-              unread: state.hasUnreadNotifications,
-              onCreate: widget.onMake ?? widget.onCreateAlbum,
-              onActivity: widget.onOpenActivity,
-            ),
-            const Positioned(
-              left: 0,
-              right: 0,
-              bottom: 132,
-              child: Center(child: UploadPill()),
-            ),
-          ],
+      child: PopScope(
+        canPop: !adding,
+        onPopInvokedWithResult: (popped, _) {
+          if (!popped) _setAdd(DockAdd.off);
+        },
+        child: Scaffold(
+          backgroundColor: Warm.ground,
+          body: Stack(
+            children: [
+              const _Ground(),
+              IgnorePointer(
+                ignoring: adding,
+                child: ExcludeSemantics(
+                  excluding: adding,
+                  child: _Scroll(
+                    key: Fx.bench ? ValueKey(_benchRound) : null,
+                    controller: _benchScroll,
+                    view: view,
+                    albums: albums,
+                    headline: headline,
+                    unseenFor: _unseenFor,
+                    develop: _develop,
+                    entered: _entered,
+                    onSetView: _setView,
+                    onOpenAlbum: _open,
+                    onCreateAlbum: widget.onCreateAlbum,
+                  ),
+                ),
+              ),
+              const _BarScrim(),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: ShelfDock.clearOf(context) - 8,
+                child: const Center(child: UploadPill()),
+              ),
+              Positioned.fill(
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 220),
+                  switchInCurve: _easeOut,
+                  switchOutCurve: _easeOut,
+                  transitionBuilder: (child, a) => FadeTransition(
+                    opacity: a,
+                    child: AnimatedBuilder(
+                      animation: a,
+                      builder: (_, c) => Transform.translate(
+                          offset: Offset(0, 15 * (1 - a.value)), child: c),
+                      child: child,
+                    ),
+                  ),
+                  child: _add == DockAdd.grid
+                      ? AlbumChooser(
+                          albums: AlbumChooser.recentFirst(albums),
+                          onPick: (a) {
+                            _setAdd(DockAdd.off);
+                            widget.onAddTo?.call(a);
+                          },
+                        )
+                      : const SizedBox.shrink(),
+                ),
+              ),
+              if (_add == DockAdd.menu)
+                Positioned.fill(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => _setAdd(DockAdd.off),
+                  ),
+                ),
+              Positioned.fill(
+                child: ShelfDock(
+                  unread: state.hasUnreadNotifications,
+                  add: _add,
+                  name: state.profileName,
+                  photo: photo,
+                  handle: state.miuchioId,
+                  onMake: () => _make(albums),
+                  onPhotos: () => _setAdd(DockAdd.grid),
+                  onNew: () {
+                    _setAdd(DockAdd.off);
+                    widget.onCreateAlbum?.call();
+                  },
+                  onActivity: widget.onOpenActivity,
+                  onProfile: widget.onOpenProfile,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 }
+
+const _easeOut = Cubic(0, 0, 0.58, 1);
 
 class _Ground extends StatelessWidget {
   const _Ground();
@@ -239,7 +313,6 @@ class _Scroll extends StatelessWidget {
   final DevelopStore develop;
   final Set<String> entered;
   final ValueChanged<ShelfView> onSetView;
-  final VoidCallback? onOpenProfile;
   final void Function(AlbumModel) onOpenAlbum;
   final VoidCallback? onCreateAlbum;
 
@@ -253,15 +326,9 @@ class _Scroll extends StatelessWidget {
     required this.develop,
     required this.entered,
     required this.onSetView,
-    required this.onOpenProfile,
     required this.onOpenAlbum,
     required this.onCreateAlbum,
   });
-
-  // Header row: 21 above the 48px tap targets
-  static const double _headerHeight = 69;
-  // The bottom bar is 96 above the inset, plus air so names aren't in the fade
-  static const double _barClearance = 104;
 
   // Compact only, and only when a pair of small prints sits under the lead
   double _leadScale(BuildContext context, List<ShelfSlot<AlbumModel>> plan) {
@@ -273,12 +340,13 @@ class _Scroll extends StatelessWidget {
     final size = MediaQuery.sizeOf(context);
     final pad = MediaQuery.paddingOf(context);
     final width = size.width - Warm.pagePad * 2;
+    final sayWidth = width - _Say.toggle;
     final scaler = MediaQuery.textScalerOf(context);
     double textHeight(String text, TextStyle style) => (TextPainter(
           text: TextSpan(text: text, style: style),
           textDirection: TextDirection.ltr,
           textScaler: scaler,
-        )..layout(maxWidth: width))
+        )..layout(maxWidth: sayWidth))
             .height;
     final say = _Say.top +
         textHeight(headline.title, Warm.h1) +
@@ -287,8 +355,8 @@ class _Scroll extends StatelessWidget {
             : _Say.gap + textHeight(headline.sub, Warm.sub));
     final small = (width - _Grid.pairGap) / 2 * _Grid.printAspect;
     return leadScale(
-      viewHeight: size.height - pad.bottom - _barClearance,
-      above: pad.top + _headerHeight + say + _Grid.topFor(view),
+      viewHeight: size.height - ShelfDock.clearOf(context),
+      above: pad.top + say + _Grid.topFor(view),
       leadHeight: width * _Grid.printAspect,
       below: _Grid.rowGapFor(view) + small,
     );
@@ -308,13 +376,9 @@ class _Scroll extends StatelessWidget {
             parent: AlwaysScrollableScrollPhysics()),
         slivers: [
           SliverToBoxAdapter(
-            child: _Header(
-              view: view,
-              onSetView: onSetView,
-              onOpenProfile: onOpenProfile,
-            ),
+            child: _Say(headline: headline, view: view, onSetView: onSetView),
           ),
-          SliverToBoxAdapter(child: _Say(headline: headline)),
+          const SliverToBoxAdapter(child: BackupNote()),
           if (albums.isEmpty)
             SliverToBoxAdapter(child: _Blank(onTap: onCreateAlbum))
           else ...[
@@ -327,8 +391,16 @@ class _Scroll extends StatelessWidget {
               entered: entered,
               onOpenAlbum: onOpenAlbum,
             ),
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 38),
+                child: Text('Your photos are end-to-end encrypted',
+                    textAlign: TextAlign.center, style: Warm.footMark),
+              ),
+            ),
           ],
-          const SliverToBoxAdapter(child: SizedBox(height: 148)),
+          SliverToBoxAdapter(
+              child: SizedBox(height: ShelfDock.clearOf(context))),
         ],
       ),
     );
@@ -343,61 +415,6 @@ class _BarScrim extends StatelessWidget {
         left: 0,
         right: 0,
         bottom: 0,
-        child: FootScrim(height: 190),
+        child: FootScrim(height: 150),
       );
-}
-
-class _Bar extends StatelessWidget {
-  final bool unread;
-  final VoidCallback? onCreate;
-  final VoidCallback? onActivity;
-
-  const _Bar(
-      {required this.unread, required this.onCreate, required this.onActivity});
-
-  @override
-  Widget build(BuildContext context) {
-    final bottom = MediaQuery.of(context).padding.bottom;
-    return Positioned(
-      left: 0,
-      right: 0,
-      bottom: 0,
-      height: 96 + bottom,
-      child: Padding(
-        padding: EdgeInsets.only(left: 44, right: 44, bottom: 18 + bottom),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text('Albums', style: Warm.tab.copyWith(color: Warm.ink)),
-            MakeButton(onTap: onCreate),
-            GestureDetector(
-              onTap: onActivity,
-              behavior: HitTestBehavior.opaque,
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Text('Activity', style: Warm.tab),
-                  if (unread)
-                    const Positioned(
-                      top: 4,
-                      right: -7,
-                      child: SizedBox(
-                        width: 5,
-                        height: 5,
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: Warm.warn,
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }

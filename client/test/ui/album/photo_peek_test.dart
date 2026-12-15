@@ -66,6 +66,9 @@ void main() {
                 uploaderName: 'Ana',
                 isOwner: false,
                 onDelete: () async {},
+                albumTitle: 'Picnic',
+                onOpen: (_) {},
+                onReport: () async => false,
                 aspectRatio: 0.75,
                 previewBuilder: preview,
                 fullImageBuilder: full,
@@ -97,6 +100,9 @@ void main() {
           uploaderName: uploader,
           isOwner: owner,
           onDelete: () async => deletes++,
+          albumTitle: 'Picnic',
+          onOpen: (_) {},
+          onReport: () async => false,
           aspectRatio: aspectRatio,
           previewBuilder: preview,
           fullImageBuilder: fullBuilder ?? full,
@@ -111,19 +117,21 @@ void main() {
       (tester) async {
     await pump(tester);
     expect(find.text('Ana'), findsOneWidget);
-    expect(find.text('1.4 MB'), findsOneWidget);
 
     await pump(tester, uploader: null);
     expect(find.text('alice'), findsNothing);
     expect(find.text(AlbumCopy.unknownMember), findsOneWidget);
   });
 
-  testWidgets('only the uploader can reach the delete flow', (tester) async {
+  testWidgets('only the uploader can delete, everyone else can report',
+      (tester) async {
     await pump(tester, owner: false);
     expect(find.byKey(const Key('photo-peek-delete')), findsNothing);
+    expect(find.byKey(const Key('photo-peek-report')), findsOneWidget);
 
     await pump(tester, owner: true);
     expect(find.byKey(const Key('photo-peek-delete')), findsOneWidget);
+    expect(find.byKey(const Key('photo-peek-report')), findsNothing);
   });
 
   testWidgets('delete asks on a sheet and reports it once', (tester) async {
@@ -131,7 +139,7 @@ void main() {
 
     await tester.tap(find.byKey(const Key('photo-peek-delete')));
     await tester.pumpAndSettle();
-    expect(find.text(AlbumCopy.deleteTitle), findsOneWidget);
+    expect(find.text(AlbumCopy.deletePhotosTitle(1)), findsOneWidget);
     await tester.tap(find.byKey(const Key('photo-delete-keep')));
     await tester.pumpAndSettle();
     expect(deletes, 0);
@@ -141,40 +149,6 @@ void main() {
     await tester.tap(find.byKey(const Key('photo-delete-confirm')));
     await tester.pumpAndSettle();
     expect(deletes, 1);
-  });
-
-  testWidgets('one heart, and heart, save and comment say they are not here yet',
-      (tester) async {
-    await pump(tester);
-    expect(find.byIcon(Icons.favorite_border_rounded), findsOneWidget);
-    expect(find.byIcon(Icons.star_border_rounded), findsNothing);
-
-    await tester.tap(find.byKey(const Key('photo-peek-heart')));
-    await tester.pump();
-    expect(find.text(AlbumCopy.heartSoon), findsOneWidget);
-
-    await tester.tap(find.byKey(const Key('photo-peek-save')));
-    await tester.pump();
-    expect(find.text(AlbumCopy.saveSoon), findsOneWidget);
-
-    await tester.tap(find.byKey(const Key('photo-peek-say')));
-    await tester.pump();
-    expect(find.text(AlbumCopy.commentSoon), findsOneWidget);
-    await tester.pumpAndSettle(const Duration(seconds: 3));
-  });
-
-  testWidgets('the note on the pushed route has no debug underline',
-      (tester) async {
-    // Match the album's transparent route without an enclosing Material
-    await push(tester);
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('photo-peek-heart')));
-    await tester.pump();
-
-    final note = tester.element(find.text(AlbumCopy.heartSoon));
-    expect(DefaultTextStyle.of(note).style.decoration,
-        anyOf(isNull, TextDecoration.none));
-    await tester.pumpAndSettle(const Duration(seconds: 3));
   });
 
   testWidgets('opens with the preview before the full image is ready',

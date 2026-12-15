@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:miuchio/data/api/api_error.dart';
+import 'package:miuchio/data/api/update_gate.dart';
 import 'package:miuchio/data/constants.dart';
 import 'package:miuchio/data/storage/install_id.dart' as install;
 import 'package:miuchio/data/storage/storage_service.dart';
@@ -22,6 +23,8 @@ class AccountSuspendedException implements Exception {
 class TooManyAttemptsException implements Exception {
   const TooManyAttemptsException();
 }
+
+enum OtpRequest { sent, tooMany, refused }
 
 // Verified credentials held in memory until the vault owner check passes
 class PendingSession {
@@ -47,18 +50,19 @@ class AuthService {
       : _client = client ?? http.Client(),
         _installId = installId ?? install.installId;
 
-  Future<bool> requestOtp(String email) async {
-    try {
-      final url = Uri.parse('${AppConstants.baseURL}/auth/otp/request');
-      final response = await http.post(
-        url,
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({'email': email}),
-      );
-      return response.statusCode == 200;
-    } catch (_) {
-      return false;
-    }
+  // A failed connection throws, so it is never mistaken for a refusal
+  Future<OtpRequest> requestOtp(String email) async {
+    final response = await _client.post(
+      Uri.parse('${AppConstants.baseURL}/auth/otp/request'),
+      headers: {'Content-Type': 'application/json', ...UpdateGate.headers},
+      body: jsonEncode({'email': email}),
+    );
+    if (response.statusCode == 200) return OtpRequest.sent;
+    final error = ApiError.tryParse(response);
+    UpdateGate.observe(error);
+    final limited =
+        response.statusCode == 429 || (error?.isRateLimited ?? false);
+    return limited ? OtpRequest.tooMany : OtpRequest.refused;
   }
 
   // Returns verified credentials without persisting them
@@ -72,7 +76,7 @@ class AuthService {
       }
       final response = await _client.post(
         url,
-        headers: {'Content-Type': 'application/json'},
+        headers: {'Content-Type': 'application/json', ...UpdateGate.headers},
         body: jsonEncode(body),
       );
 
@@ -96,6 +100,7 @@ class AuthService {
         }
       }
       final error = ApiError.tryParse(response);
+      UpdateGate.observe(error);
       if (error?.code == 'E_ACCOUNT_DELETING') {
         throw const AccountDeletingException();
       }

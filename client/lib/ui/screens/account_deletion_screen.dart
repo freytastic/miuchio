@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:miuchio/domain/account/account_deletion.dart';
+import 'package:miuchio/ui/backup/restore_prints.dart';
 import 'package:miuchio/ui/screens/account_deleted_screen.dart';
 import 'package:miuchio/ui/theme/warm_tokens.dart';
+import 'package:miuchio/ui/widgets/warm_button.dart';
 
 enum _Phase { working, offline, stuck, unconfirmed }
 
@@ -71,43 +74,59 @@ class _AccountDeletionScreenState extends State<AccountDeletionScreen> {
   @override
   Widget build(BuildContext context) {
     final (title, body) = switch (_phase) {
-      _Phase.working => (
-          'Deleting your account',
-          'Keep Miuchio open. This finishes in a moment.',
-        ),
+      _Phase.working => ('Deleting your account', 'Keep Miuchio open.'),
       _Phase.offline => (
-          "Couldn't reach Miuchio",
-          'Your account may already be deleting. Connect to the internet and '
-              'try again.',
+          'Couldn’t reach Miuchio',
+          'It may already be deleting. Connect and try again.',
         ),
       _Phase.stuck => (
-          "Couldn't finish clearing this phone",
-          'Your account is deleted on our servers, but some data on this phone '
-              'is still here. Try again to remove it.',
+          'Couldn’t clear this phone',
+          'Your account is deleted. Some of its data is still here.',
         ),
       _Phase.unconfirmed => (
-          'Finish deleting your account?',
-          "Your account isn't fully deleted yet. Continue, or keep your "
-              'account.',
+          'Finish deleting?',
+          'Your account isn’t fully deleted yet.',
         ),
     };
     return PopScope(
       canPop: false,
-      child: Scaffold(
-        backgroundColor: Warm.ground,
-        body: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: Warm.pagePad),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: Warm.h1),
-                const SizedBox(height: Warm.headingToLead),
-                Text(body, style: Warm.sub),
-                const SizedBox(height: 32),
-                ..._actions(),
-              ],
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: Warm.overlayOnGround,
+        child: Scaffold(
+          backgroundColor: Warm.ground,
+          body: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(36, 36, 36, 20),
+              child: Stack(
+                children: [
+                  const Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: RestorePrints(
+                        develop: kAlwaysDismissedAnimation, leaving: true),
+                  ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        child: Center(
+                          child: AnimatedSwitcher(
+                            duration: Warm.quick,
+                            child: _Words(
+                              key: ValueKey(_phase),
+                              title: title,
+                              body: body,
+                              busy: _phase == _Phase.working,
+                            ),
+                          ),
+                        ),
+                      ),
+                      ..._actions(),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -116,28 +135,62 @@ class _AccountDeletionScreenState extends State<AccountDeletionScreen> {
   }
 
   List<Widget> _actions() => switch (_phase) {
-        _Phase.working => const [
-            SizedBox(
-              width: 22,
-              height: 22,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
-          ],
+        _Phase.working => const [],
         _Phase.offline || _Phase.stuck => [
-            TextButton(
-              onPressed: () => _run(_resume),
-              child: const Text('Try again'),
-            ),
+            WarmButton(label: 'Try again', onTap: () => _run(_resume)),
           ],
         _Phase.unconfirmed => [
-            TextButton(
-              onPressed: () => _run(widget.deletion.continueDeleting),
-              child: const Text('Continue deleting'),
+            WarmButton(
+              label: 'Continue deleting',
+              onTap: () => _run(widget.deletion.continueDeleting),
             ),
-            TextButton(
-              onPressed: () => _run(widget.deletion.keepAccount),
-              child: const Text('Keep my account'),
+            const SizedBox(height: 4),
+            Center(
+              child: WarmTextButton(
+                label: 'Keep my account',
+                onTap: () => _run(widget.deletion.keepAccount),
+              ),
             ),
           ],
       };
+}
+
+class _Words extends StatelessWidget {
+  final String title;
+  final String body;
+  final bool busy;
+
+  const _Words({
+    super.key,
+    required this.title,
+    required this.body,
+    required this.busy,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(title,
+            textAlign: TextAlign.center,
+            style: Warm.welcomeTitle.copyWith(fontSize: 28)),
+        const SizedBox(height: 10),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 272),
+          child: Text(body, textAlign: TextAlign.center, style: Warm.pageLead),
+        ),
+        if (busy)
+          const Padding(
+            padding: EdgeInsets.only(top: 26),
+            child: SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(
+                  strokeWidth: 2, color: Warm.inkSoft),
+            ),
+          ),
+      ],
+    );
+  }
 }

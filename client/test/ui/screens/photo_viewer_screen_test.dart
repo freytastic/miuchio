@@ -50,6 +50,7 @@ void main() {
           body: TextButton(
             onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
               builder: (_) => PhotoViewerScreen(
+          albumTitle: 'Trip',
                 records: records ?? three,
                 initialIndex: at,
                 cache: _NoCache(),
@@ -120,9 +121,9 @@ void main() {
     await tester.fling(pages(), const Offset(0, -300), 1000);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('photo-details')), findsOneWidget);
-    expect(find.text('1 / 3'), findsWidgets);
-    expect(find.text('1.4 MB'), findsOneWidget);
-    expect(find.text('JPEG'), findsOneWidget);
+    expect(find.text('1 of 3'), findsOneWidget);
+    expect(find.text('Trip'), findsOneWidget);
+    expect(find.text('JPEG · 1.4 MB'), findsOneWidget);
     expect(find.text(AlbumCopy.privateNote), findsOneWidget);
   });
 

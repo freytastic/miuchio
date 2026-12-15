@@ -18,22 +18,27 @@ class OwnKeys {
   final Uint8List lkPub;
   final Uint8List spkPub;
   final int? spkTs;
+  // Restores so far, which decide whether this phone's keys are still current
+  final int keyGeneration;
   const OwnKeys({
     required this.ikPub,
     required this.lkPub,
     required this.spkPub,
     required this.spkTs,
+    this.keyGeneration = 0,
   });
 
   factory OwnKeys.fromJson(Map<String, dynamic> json) {
     Uint8List dec(String? s) =>
         s == null || s.isEmpty ? Uint8List(0) : base64Decode(s);
     final ts = json['spk_ts'];
+    final generation = json['key_generation'];
     return OwnKeys(
       ikPub: dec(json['ik_pub'] as String?),
       lkPub: dec(json['lk_pub'] as String?),
       spkPub: dec(json['spk_pub'] as String?),
       spkTs: ts is num ? ts.toInt() : null,
+      keyGeneration: generation is num ? generation.toInt() : 0,
     );
   }
 }

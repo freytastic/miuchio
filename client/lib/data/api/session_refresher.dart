@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
+import 'package:miuchio/data/api/api_error.dart';
+import 'package:miuchio/data/api/update_gate.dart';
 import 'package:miuchio/data/constants.dart';
 import 'package:miuchio/data/storage/storage_service.dart';
 
@@ -11,6 +13,8 @@ enum RefreshOutcome {
   rejected,
   // Failure did not prove the session invalid, so retry later
   unavailable,
+  // A restore on another phone ended the session, so this phone clears itself
+  moved,
 }
 
 typedef RefreshPoster = Future<http.Response> Function(String refreshToken);
@@ -26,7 +30,7 @@ class SessionRefresher {
 
   static Future<http.Response> _defaultPost(String refreshToken) => http.post(
         Uri.parse('${AppConstants.baseURL}/auth/otp/refresh'),
-        headers: {'Content-Type': 'application/json'},
+        headers: {'Content-Type': 'application/json', ...UpdateGate.headers},
         body: jsonEncode({'refreshToken': refreshToken}),
       );
 
@@ -59,8 +63,15 @@ class SessionRefresher {
     }
 
     // Only 401 authoritatively rejects this session
-    if (res.statusCode == 401) return RefreshOutcome.rejected;
-    if (res.statusCode != 200) return RefreshOutcome.unavailable;
+    if (res.statusCode == 401) {
+      return (ApiError.tryParse(res)?.isSessionMoved ?? false)
+          ? RefreshOutcome.moved
+          : RefreshOutcome.rejected;
+    }
+    if (res.statusCode != 200) {
+      UpdateGate.observe(ApiError.tryParse(res));
+      return RefreshOutcome.unavailable;
+    }
 
     try {
       final data = jsonDecode(res.body);

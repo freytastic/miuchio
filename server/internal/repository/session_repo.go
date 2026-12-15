@@ -15,6 +15,9 @@ import (
 // ErrSessionNotFound means no live session matched the token
 var ErrSessionNotFound = errors.New("session not found")
 
+// ErrSessionMoved means a restore on another phone ended this session
+var ErrSessionMoved = errors.New("session moved to another phone")
+
 type SessionRepository struct {
 	DB *pgxpool.Pool
 }
@@ -51,12 +54,42 @@ func (r *SessionRepository) GetByToken(ctx context.Context, token string) (*mode
 	).Scan(&s.ID, &s.UserID, &s.TokenHash, &s.ExpiresAt, &s.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Distinguish a missing session from a database failure
-		return nil, ErrSessionNotFound
+		return nil, r.missing(ctx, token)
 	}
 	if err != nil {
 		return nil, err
 	}
 	return &s, nil
+}
+
+// Only on the failure path, so a live session pays for nothing
+func (r *SessionRepository) missing(ctx context.Context, token string) error {
+	var moved bool
+	err := r.DB.QueryRow(ctx,
+		`SELECT EXISTS (
+		   SELECT 1 FROM moved_sessions m JOIN users u ON u.id = m.user_id
+		   WHERE m.token_hash = $1 AND m.expires_at > now()
+		     AND u.deleting_at IS NULL AND u.suspended_at IS NULL)`,
+		HashToken(token)).Scan(&moved)
+	if err != nil {
+		return err
+	}
+	if moved {
+		return ErrSessionMoved
+	}
+	return ErrSessionNotFound
+}
+
+// Live applies GetByToken's account conditions to a session known by ID
+func (r *SessionRepository) Live(ctx context.Context, userID, sessionID uuid.UUID) (bool, error) {
+	var live bool
+	err := r.DB.QueryRow(ctx,
+		`SELECT EXISTS (
+		   SELECT 1 FROM sessions s JOIN users u ON u.id = s.user_id
+		   WHERE s.id = $1 AND s.user_id = $2 AND s.expires_at > now()
+		     AND u.deleting_at IS NULL AND u.suspended_at IS NULL)`,
+		sessionID, userID).Scan(&live)
+	return live, err
 }
 
 func (r *SessionRepository) DeleteByToken(ctx context.Context, token string) error {
@@ -76,8 +109,9 @@ func (r *SessionRepository) ExtendByToken(ctx context.Context, token string, exp
 	if err != nil {
 		return err
 	}
+	// A restore may have moved the session since it was read
 	if tag.RowsAffected() == 0 {
-		return ErrSessionNotFound
+		return r.missing(ctx, token)
 	}
 	return nil
 }

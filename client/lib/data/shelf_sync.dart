@@ -3,7 +3,8 @@ import 'package:miuchio/data/storage/media_catalog.dart';
 
 // Apply the durable shelf before refreshing from the server
 // Failed refreshes keep local state and only a valid listing may shrink it
-Future<void> loadShelf({
+// True only when the server's listing was applied
+Future<bool> loadShelf({
   required AlbumCatalog catalog,
   required Future<List<AlbumModel>?> Function() fetch,
   // Local restores are not authoritative listings
@@ -21,10 +22,11 @@ Future<void> loadShelf({
   try {
     fresh = await fetch();
   } catch (_) {
-    return;
+    return false;
   }
-  if (fresh == null) return;
+  if (fresh == null) return false;
 
   // AppState is the only writer so merged realtime state wins
   apply(fresh);
+  return true;
 }

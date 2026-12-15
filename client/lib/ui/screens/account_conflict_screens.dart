@@ -71,39 +71,6 @@ class AccountBelongsToAnotherScreen extends StatelessWidget {
   }
 }
 
-// New identity keys cannot recover album keys lost with the old installation
-class AccountKeysLostScreen extends StatelessWidget {
-  final ScreenAction onDeleteAndStartOver;
-  final ScreenAction onDismiss;
-
-  const AccountKeysLostScreen({
-    super.key,
-    required this.onDeleteAndStartOver,
-    required this.onDismiss,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return _Dead(
-      title: 'Your photos are locked to your old phone',
-      body: 'This account’s photos only open on the phone it was set up on.'
-          '\n\nUse Miuchio on that phone, or delete this account and start '
-          'over. Starting over loses the old photos.',
-      actions: [
-        FilledButton(
-          onPressed: () => onDismiss(context),
-          child: const Text('I still have that phone'),
-        ),
-        const SizedBox(height: 8),
-        TextButton(
-          onPressed: () => onDeleteAndStartOver(context),
-          child: const Text('Delete this account and start over'),
-        ),
-      ],
-    );
-  }
-}
-
 // Owns the wipe so failures cannot be mistaken for completed erasure
 class EraseInstallationScreen extends StatefulWidget {
   final Future<void> Function() wipe;

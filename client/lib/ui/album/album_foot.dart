@@ -8,6 +8,7 @@ import 'album_copy.dart';
 
 class AlbumFoot extends StatelessWidget {
   final VoidCallback? onAdd;
+  final bool showAdd;
 
   final Widget? pill;
 
@@ -17,11 +18,13 @@ class AlbumFoot extends StatelessWidget {
   const AlbumFoot({
     super.key,
     required this.onAdd,
+    this.showAdd = true,
     this.pill,
   });
 
   @override
   Widget build(BuildContext context) {
+    if (!showAdd) return const SizedBox.shrink();
     final bottom = MediaQuery.paddingOf(context).bottom;
     return Positioned(
       left: 0,

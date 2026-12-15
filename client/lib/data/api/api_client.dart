@@ -6,6 +6,7 @@ import 'package:miuchio/diagnostics/debug_log.dart';
 import 'package:miuchio/diagnostics/trace.dart';
 import 'api_error.dart';
 import 'session_refresher.dart';
+import 'update_gate.dart';
 
 class ApiClient {
   final StorageService _storage = StorageService();
@@ -17,6 +18,9 @@ class ApiClient {
   // Turns a missed album deletion into durable local cleanup
   static void Function(String albumId)? onNotMember;
 
+  // A restore on another phone took this account, so the phone clears itself
+  static void Function()? onSessionMoved;
+
   static final RegExp _albumIdRe = RegExp(r'/albums/([0-9a-fA-F-]{36})');
 
   // Prevents the old service graph from reaching the server after a wipe
@@ -27,6 +31,7 @@ class ApiClient {
     final token = await _storage.getToken();
     return {
       'Content-Type': 'application/json',
+      ...UpdateGate.headers,
       if (token != null) 'Authorization': 'Bearer $token',
     };
   }
@@ -57,6 +62,10 @@ class ApiClient {
     return outcome;
   }
 
+  static bool _isMoved(http.Response response) =>
+      response.statusCode == 401 &&
+      (ApiError.tryParse(response)?.isSessionMoved ?? false);
+
   Future<http.Response> _sendWithRetry(String method, String path,
       String traceId, Future<http.Response> Function() requestAction) async {
     if (_terminated) throw StateError('api client terminated');
@@ -68,7 +77,7 @@ class ApiClient {
       var response = await requestAction();
 
       var refreshed = false;
-      if (response.statusCode == 401) {
+      if (response.statusCode == 401 && !_isMoved(response)) {
         final outcome = await _handleRefresh();
         if (outcome == RefreshOutcome.renewed) {
           refreshed = true;
@@ -76,8 +85,19 @@ class ApiClient {
         } else if (outcome == RefreshOutcome.rejected) {
           // Clear credentials only when the server rejects the session
           await _storage.deleteAuth();
+        } else if (outcome == RefreshOutcome.moved) {
+          onSessionMoved?.call();
+          // The plain 401 would send the user to sign in over the move
+          throw const ApiError(
+            code: 'E_SESSION_MOVED',
+            message: 'account moved to another phone',
+            httpStatus: 401,
+          );
         }
       }
+      // A restore can land before the refresh or between it and the retry,
+      // and no refresh brings it back. The wipe owns the credentials
+      if (_isMoved(response)) onSessionMoved?.call();
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
         span.end(fields: {
@@ -100,6 +120,7 @@ class ApiClient {
             route: _routeOf(path));
       }
       final err = ApiError.fromResponse(response);
+      UpdateGate.observe(err);
       final album = _albumIdRe.firstMatch(path)?.group(1);
       if (album != null) {
         if (err.code == 'E_MEMBER_REVOKED') onMemberRevoked?.call(album);
@@ -151,12 +172,16 @@ class ApiClient {
     });
   }
 
-  Future<http.Response> delete(String path) async {
+  Future<http.Response> delete(String path,
+      {Map<String, dynamic>? body}) async {
     final tid = Trace.currentId ?? Trace.newTraceId();
     return _sendWithRetry('DELETE', path, tid, () async {
       final url = Uri.parse('${AppConstants.baseURL}$path');
-      return await http.delete(url,
-          headers: _withTraceHeader(await _headers(), tid));
+      return await http.delete(
+        url,
+        headers: _withTraceHeader(await _headers(), tid),
+        body: body != null ? jsonEncode(body) : null,
+      );
     });
   }
 

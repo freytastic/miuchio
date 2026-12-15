@@ -57,6 +57,19 @@ func Auth(message string) *APIError {
 	return &APIError{Code: "E_AUTH", HTTPStatus: http.StatusUnauthorized, Message: message}
 }
 
+// SessionMoved tells a phone a restore elsewhere ended its session, so it
+// clears itself rather than signing in again over stale keys
+func SessionMoved() *APIError {
+	return &APIError{Code: "E_SESSION_MOVED", HTTPStatus: http.StatusUnauthorized, Message: "account moved to another phone"}
+}
+
+// UpdateRequired carries the oldest build still served, so the app stays
+// blocked offline and unblocks itself once updated
+func UpdateRequired(minBuild int) *APIError {
+	return &APIError{Code: "E_UPDATE_REQUIRED", HTTPStatus: http.StatusUpgradeRequired, Message: "this app version is no longer supported",
+		Detail: map[string]any{"min_build": minBuild}}
+}
+
 func Forbidden(message string) *APIError {
 	return &APIError{Code: "E_FORBIDDEN", HTTPStatus: http.StatusForbidden, Message: message}
 }
@@ -92,6 +105,10 @@ func AlbumFull(message string) *APIError {
 
 func QuotaExceeded(message string) *APIError {
 	return &APIError{Code: "E_QUOTA_EXCEEDED", HTTPStatus: http.StatusConflict, Message: message}
+}
+
+func TooLarge(message string) *APIError {
+	return &APIError{Code: "E_TOO_LARGE", HTTPStatus: http.StatusRequestEntityTooLarge, Message: message}
 }
 
 func StorageFull(message string) *APIError {
