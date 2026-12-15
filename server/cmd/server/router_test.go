@@ -14,6 +14,7 @@ import (
 // Every route a shipped app may call. Store builds keep calling them until
 // they update, so dropping one breaks phones already in people's hands
 var shippedRoutes = []struct{ method, template string }{
+	{http.MethodGet, "/api/v1/client-check"},
 	{http.MethodPost, "/api/v1/auth/otp/request"},
 	{http.MethodPost, "/api/v1/auth/otp/verify"},
 	{http.MethodPost, "/api/v1/auth/otp/refresh"},
@@ -123,6 +124,7 @@ func TestRouterMatchesShippedRoutes(t *testing.T) {
 // Reachable without a session. Every other route must authenticate, and every
 // route of one album must also check membership
 var publicRoutes = map[string]bool{
+	"GET /api/v1/client-check":                         true,
 	"POST /api/v1/auth/otp/request":                    true,
 	"POST /api/v1/auth/otp/verify":                     true,
 	"POST /api/v1/auth/otp/refresh":                    true,
@@ -185,6 +187,40 @@ func TestRouterGuardsShippedRoutes(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("public route %s is not shipped", key)
+		}
+	}
+}
+
+// The website and in-flight deletions must keep working for people whose app
+// is refused, and a websocket already proved its build to get a ticket
+func TestRouterRefusesOldBuilds(t *testing.T) {
+	open := map[string]bool{
+		"GET /api/v1/account-deletions/{receipt}":          true,
+		"POST /api/v1/account-deletions/{receipt}/abandon": true,
+		"POST /api/v1/web-deletion/code":                   true,
+		"POST /api/v1/web-deletion/review":                 true,
+		"POST /api/v1/web-deletion/confirm":                true,
+		"POST /api/v1/web-deletion/settle":                 true,
+		"GET /api/v1/ws":                                   true,
+		"GET /health":                                      true,
+	}
+	stop := func(http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) })
+	}
+	r := newRouter(&config.Config{MinAndroidBuild: 2, MinIOSBuild: 2}, routes{
+		authenticate:  stop,
+		requireMember: stop,
+		limits:        middleware.NewRateLimiter(nil),
+	})
+	for _, rt := range shippedRoutes {
+		rr := httptest.NewRecorder()
+		func() {
+			defer func() { _ = recover() }()
+			r.ServeHTTP(rr, httptest.NewRequest(rt.method, sampleVars.Replace(rt.template), nil))
+		}()
+		key := rt.method + " " + rt.template
+		if refused := rr.Code == http.StatusUpgradeRequired; refused == open[key] {
+			t.Errorf("%s: refused %v, want %v", key, refused, !open[key])
 		}
 	}
 }

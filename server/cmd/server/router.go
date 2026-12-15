@@ -51,10 +51,7 @@ func newRouter(cfg *config.Config, h routes) *mux.Router {
 	codeEmails := func(next http.HandlerFunc) http.Handler { return limitCodeEmails(next) }
 
 	apiV1 := r.PathPrefix("/api/v1").Subrouter()
-	apiV1.Handle("/auth/otp/request", codeEmails(h.auth.RequestOTP)).Methods(http.MethodPost)
-	apiV1.HandleFunc("/auth/otp/verify", h.auth.VerifyOTP).Methods(http.MethodPost)
-	apiV1.HandleFunc("/auth/otp/refresh", h.auth.Refresh).Methods(http.MethodPost)
-	apiV1.HandleFunc("/invite/{code}", h.invite.GetPreview).Methods(http.MethodGet)
+	// Deletion receipts outlive any build, so a retired one can still finish
 	apiV1.HandleFunc("/account-deletions/{receipt}", h.account.DeletionReceipt).Methods(http.MethodGet)
 	apiV1.Handle(
 		"/account-deletions/{receipt}/abandon",
@@ -71,7 +68,20 @@ func newRouter(cfg *config.Config, h routes) *mux.Router {
 	// Authenticated by ticket rather than bearer, so it sits outside authed
 	apiV1.HandleFunc("/ws", h.ws.ServeWS).Methods(http.MethodGet)
 
-	authed := apiV1.PathPrefix("").Subrouter()
+	// Everything below is refused to builds older than the configured minimum
+	app := apiV1.PathPrefix("").Subrouter()
+	app.Use(middleware.RequireClientBuild(middleware.MinBuilds{Android: cfg.MinAndroidBuild, IOS: cfg.MinIOSBuild}))
+
+	// Lets the app learn at launch whether its build is still served
+	app.HandleFunc("/client-check", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}).Methods(http.MethodGet)
+	app.Handle("/auth/otp/request", codeEmails(h.auth.RequestOTP)).Methods(http.MethodPost)
+	app.HandleFunc("/auth/otp/verify", h.auth.VerifyOTP).Methods(http.MethodPost)
+	app.HandleFunc("/auth/otp/refresh", h.auth.Refresh).Methods(http.MethodPost)
+	app.HandleFunc("/invite/{code}", h.invite.GetPreview).Methods(http.MethodGet)
+
+	authed := app.PathPrefix("").Subrouter()
 	authed.Use(h.authenticate)
 
 	authed.HandleFunc("/ws-ticket", h.ws.IssueTicket).Methods(http.MethodPost)
