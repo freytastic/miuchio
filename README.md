@@ -2,7 +2,7 @@
 
 A shared photo album for small groups, end-to-end encrypted. Photos are encrypted on your phone before they are uploaded, and only the people in the album hold the keys. The server stores the encrypted copies and enforces the album's rules, but it is never given the keys to open them.
 
-[App Store](https://apps.apple.com/app/id6836493568) · [Google Play beta](https://www.miuchio.com/get-miuchio#google-play) · [Android download](https://github.com/freytastic/miuchio/releases/latest) · [Website](https://www.miuchio.com) · [How it works](https://www.miuchio.com/how-it-works) · [Protocol](https://www.miuchio.com/protocol/overview) · [What Miuchio does not protect](https://www.miuchio.com/protocol/limits)
+[App Store](https://apps.apple.com/app/id6836493568) · [Google Play](https://play.google.com/store/apps/details?id=com.freytastic.miuchio) · [Android download](https://github.com/freytastic/miuchio/releases/latest) · [Website](https://www.miuchio.com) · [How it works](https://www.miuchio.com/how-it-works) · [Protocol](https://www.miuchio.com/protocol/overview) · [What Miuchio does not protect](https://www.miuchio.com/protocol/limits)
 
 <p align="center">
   <img src="brand/screenshots/shelf.png" width="200" alt="The album shelf, with three albums shown as printed photos">
@@ -19,30 +19,32 @@ Miuchio is for a family, a group of friends or the people from one trip. Everyon
 - Location and camera details are removed before a photo is encrypted. If that cannot be done, the photo is not uploaded.
 - The server does not store your email address, only a keyed hash of it. People add you with a random Miuchio ID, never by email, phone number or contacts.
 - Removing someone moves the album to a new key that only the remaining members receive.
-- You can compare a safety number with someone to check that you have the right keys.
+- Backup locks a copy of your keys with a recovery code only you hold, so you can get your albums back on a new phone.
+- You can compare a security code with someone to check that you have the right keys.
 
 ## Status
 
-Miuchio is in beta. The iPhone app is on the [App Store](https://apps.apple.com/app/id6836493568). On Android you can [join the Google Play beta](https://www.miuchio.com/get-miuchio#google-play) or download the app from the [latest release](https://github.com/freytastic/miuchio/releases/latest) here on GitHub. Expect some bugs while you try it.
+Miuchio is in beta. The iPhone app is on the [App Store](https://apps.apple.com/app/id6836493568). The Android app is on [Google Play](https://play.google.com/store/apps/details?id=com.freytastic.miuchio), or you can download the APK from the [latest release](https://github.com/freytastic/miuchio/releases/latest) here on GitHub. Expect some bugs while you try it.
 
 - An album holds up to 10 people and has one owner, who can hand it to another member.
-- There is no backup and no second device yet. Removing the app or losing your phone means losing access to your albums.
+- Backup is off until you turn it on. Without it, removing the app or losing your phone means losing access to your albums.
+- Miuchio runs on one phone at a time. Restoring a backup moves the account to the new phone.
 - The protocol and the code have not had an independent security review. Do not rely on Miuchio where a failure would put someone at risk.
 
 Every known limit is listed on [What Miuchio does not protect](https://www.miuchio.com/protocol/limits).
 
 ## Roadmap
 
-- **Beta v1**, out now: encrypted albums, invites, removal, handing an album over, safety numbers, reporting and blocking, offline browsing and account deletion
-- **Beta v2**, planned: videos, comments and heart reactions
-- **Beta v3**, planned: backup, so you can get your albums back after removing the app
+- **Beta v1**: encrypted albums, invites, removal, handing an album over, safety numbers, reporting and blocking, offline browsing and account deletion
+- **Beta v2**, out now: backup, so you can get your albums back on a new phone, and a new design
+- **Beta v3**, planned: videos, comments and heart reactions
 
 ## How the encryption works
 
 Most of the cryptography is standard: Ed25519, X25519, HKDF-SHA256 and AES-256-GCM, with libsodium on the phone. Keys are organised in three layers, so that changing who is in an album never means encrypting a photo again:
 
 ```
-Identity keys     each phone's own keys; private halves never leave it
+Identity keys     each phone's own keys; private halves leave it only in a locked backup
      │            a handshake based on Signal's X3DH delivers...
      ▼
 Album key         one random key per epoch; a new epoch starts when someone leaves
