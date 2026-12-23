@@ -8,7 +8,7 @@ A shared photo album for small groups, end-to-end encrypted. Photos are encrypte
   <img src="brand/screenshots/shelf.png" width="200" alt="The album shelf, with three albums shown as printed photos">
   <img src="brand/screenshots/hike.png" width="200" alt="Inside a hiking album, a grid of nine shared photos">
   <img src="brand/screenshots/viewer.png" width="200" alt="A sunset photo open full screen">
-  <img src="brand/screenshots/safety.png" width="200" alt="A safety number to compare with another member in person">
+  <img src="brand/screenshots/safety.png" width="200" alt="A security code to compare with another member in person or on a call">
 </p>
 
 ## What it does
