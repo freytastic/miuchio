@@ -35,7 +35,7 @@ Every known limit is listed on [What Miuchio does not protect](https://www.miuch
 
 ## Roadmap
 
-- **Beta v1**: encrypted albums, invites, removal, handing an album over, safety numbers, reporting and blocking, offline browsing and account deletion
+- **Beta v1**: encrypted albums, invites, removal, handing an album over, safety numbers, blocking, offline browsing and account deletion
 - **Beta v2**, out now: backup, so you can get your albums back on a new phone, and a new design
 - **Beta v3**, planned: videos, comments and heart reactions
 
@@ -62,7 +62,7 @@ The parts I designed myself, such as epochs, signed key changes, the upload free
 | `server/` | Go API server, with Postgres, Redis and S3 compatible storage |
 | `server/internal/e2ee/` | The server's protocol checks: prekeys, epochs and invites |
 | `server/migrations/` | Database schema, applied when the server starts |
-| `server/cmd/` | The server, the moderation tool and the test vector generators |
+| `server/cmd/` | The server and the test vector generators |
 | `client/` | Flutter app for Android and iPhone, described in [client/README.md](client/README.md) |
 | `test_vectors/` | Known answer tests that the Go server and the Dart app must both match byte for byte |
 | `brand/` | App icons and the screenshots above |
