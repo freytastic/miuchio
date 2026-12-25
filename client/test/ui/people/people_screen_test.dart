@@ -38,6 +38,9 @@ void main() {
 
   testWidgets('a changed number sits first and verified people sink',
       (tester) async {
+    // Tall enough that the list builds all four rows
+    await tester.binding.setSurfaceSize(const Size(400, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     await pump(tester, [
       _p('ana', TrustState.verified),
       _p('bea', TrustState.unverified),

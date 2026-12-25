@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
-import 'package:miuchio/ui/widgets/foot_bar.dart';
+import 'package:miuchio/ui/album/album_empty.dart';
 import 'package:miuchio/data/api/album_api.dart';
 import 'package:miuchio/data/api/api_client.dart';
 import 'package:miuchio/data/api/media_api.dart';
@@ -89,8 +89,9 @@ void main() {
       (tester) async {
     await _pumpScreen(tester, _status(RotationPhase.waiting));
 
-    final add = tester.widget<MakeButton>(find.byType(MakeButton));
-    expect(add.onTap, isNotNull,
+    // An empty album offers its own first photo button
+    final add = tester.widget<FirstPhoto>(find.byType(FirstPhoto));
+    expect(add.onAdd, isNotNull,
         reason: 'the upload queue holds them until the rotation commits');
   });
 

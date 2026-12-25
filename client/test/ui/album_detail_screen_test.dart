@@ -12,6 +12,9 @@ import 'package:miuchio/data/api/media_api.dart';
 import 'package:miuchio/data/models/album_model.dart';
 import 'package:miuchio/e2ee/media_record.dart';
 import 'package:miuchio/data/models/member_model.dart';
+import 'package:miuchio/data/storage/media_cache_manager.dart';
+import 'package:miuchio/data/storage/media_plaintext_cache.dart';
+import 'package:miuchio/data/storage/media_sealed_cache.dart';
 import 'package:miuchio/data/storage/name_cache.dart';
 import 'package:miuchio/e2ee/album_keys.dart';
 import 'package:miuchio/e2ee/member_removal.dart';
@@ -23,6 +26,7 @@ import 'package:miuchio/ui/people/people_screen.dart';
 import 'package:miuchio/ui/screens/album_detail_screen.dart';
 import 'package:miuchio/ui/shelf/shelf_data.dart';
 import 'package:miuchio/ui/widgets/member_face.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../secure_store/mock_secure_key_store.dart';
 
@@ -88,9 +92,13 @@ final _idleRemoval = MemberRemovalCoordinator(
   isRotationRequired: (_) async => _unused(),
 );
 
+// The people and leave sheets show thumbnails, so the screen reads it
+late MediaCacheManager _cache;
+
 Widget _wrap(Widget child, AlbumKeyStore aks, {NameCache? names}) =>
     MultiProvider(
       providers: [
+        Provider<MediaCacheManager>.value(value: _cache),
         if (names != null) Provider<NameCache>.value(value: names),
         Provider<MemberRemovalCoordinator>.value(value: _idleRemoval),
         ChangeNotifierProvider(create: (_) => AppState()),
@@ -102,6 +110,28 @@ Widget _wrap(Widget child, AlbumKeyStore aks, {NameCache? names}) =>
     );
 
 void main() {
+  sqfliteFfiInit();
+  databaseFactory = databaseFactoryFfi;
+  late Directory cacheDir;
+  late MediaSealedCache sealed;
+
+  setUp(() async {
+    cacheDir = await Directory.systemTemp.createTemp('miuchio_detail');
+    sealed = await MediaSealedCache.open(
+        rootDir: cacheDir, cacheRootKey: Uint8List(32));
+    _cache = MediaCacheManager(
+      plaintext: MediaPlaintextCache(),
+      ciphertext: sealed,
+      api: _StubMediaApi(const []),
+      aks: await _emptyAks(),
+    );
+  });
+
+  tearDown(() async {
+    await sealed.close();
+    if (cacheDir.existsSync()) cacheDir.deleteSync(recursive: true);
+  });
+
   // Without a published name, a peer has not opened the album yet
   testWidgets('AlbumDetailScreen shows members as avatars, never as tokens',
       (tester) async {
@@ -489,6 +519,7 @@ void main() {
     );
     await tester.pumpWidget(MultiProvider(
       providers: [
+        Provider<MediaCacheManager>.value(value: _cache),
         Provider<NameCache>.value(value: await names(tester)),
         Provider<MemberRemovalCoordinator>.value(value: removal),
         ChangeNotifierProvider(create: (_) => AppState()),

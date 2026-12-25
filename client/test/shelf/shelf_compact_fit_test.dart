@@ -42,7 +42,7 @@ Future<void> _pumpCompact(WidgetTester tester, Size screen) async {
 
 void main() {
   testWidgets('compact shows all three prints above the bar', (tester) async {
-    const screen = Size(411, 891);
+    const screen = Size(411, 820);
     await _pumpCompact(tester, screen);
 
     final prints = find.byType(AlbumPrint);

@@ -179,7 +179,12 @@ void main() {
 
     await tester.tap(find.text('Compare codes'));
     await tester.pumpAndSettle();
+    // The code panel scrolls on the short test surface
+    await tester.ensureVisible(find.text('They don’t match'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('They don’t match'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Close'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Close'));
     await tester.pumpAndSettle();

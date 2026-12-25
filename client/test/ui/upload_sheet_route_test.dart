@@ -260,7 +260,9 @@ void main() {
     await tester.tap(find.text('Remove them'));
     await tester.pump();
 
-    Navigator.of(tester.element(find.text('album'))).pop();
+    // The panel route is opaque, so the album underneath is offstage
+    Navigator.of(tester.element(find.text('album', skipOffstage: false)))
+        .pop();
     await tester.pumpAndSettle();
 
     preparer.holdDiscardSealed!.complete();

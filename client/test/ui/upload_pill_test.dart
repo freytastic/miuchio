@@ -7,6 +7,7 @@ import 'package:miuchio/domain/upload/upload_item.dart';
 import 'package:miuchio/domain/upload/upload_ports.dart';
 import 'package:miuchio/ui/providers/app_state.dart';
 import 'package:miuchio/ui/providers/upload_queue_model.dart';
+import 'package:miuchio/ui/widgets/upload_copy.dart';
 import 'package:miuchio/ui/widgets/upload_pill.dart';
 import 'package:miuchio/ui/widgets/upload_sheet.dart';
 import 'package:provider/provider.dart';
@@ -88,7 +89,7 @@ void main() {
     expect(model.state.batch(batchId), isNull);
   });
 
-  testWidgets('counts a failed photo as a position already passed',
+  testWidgets('a failed photo turns the count into a retry',
       (tester) async {
     uploader.failStage('putFile',
         const UploadStageException(UploadFailureKind.transport, 'reset'),
@@ -102,7 +103,7 @@ void main() {
     await tester.pump(Duration.zero);
     await tester.pump();
 
-    expect(find.text('1 of 3'), findsOneWidget);
+    expect(find.text(pillRetry(1)), findsOneWidget);
     uploader.holdReserve!.complete();
   });
 

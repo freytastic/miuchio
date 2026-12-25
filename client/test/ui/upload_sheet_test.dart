@@ -116,8 +116,9 @@ void main() {
       ),
     ));
     await tester.tap(find.text('open'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 1300));
+    await tester.pumpAndSettle();
+    // The sheet waits for Done rather than closing itself
+    await tester.tap(find.byKey(const Key('upload-main')));
     await tester.pumpAndSettle();
 
     expect(dismissed, [id]);
