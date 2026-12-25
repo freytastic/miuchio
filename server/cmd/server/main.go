@@ -96,7 +96,6 @@ func main() {
 	var emailService interface {
 		service.EmailService
 		service.DeletionCodeMailer
-		service.ReportAlerter
 	} = service.NewResendEmailService(cfg.ResendAPIKey, cfg.EmailFrom)
 	if cfg.ResendAPIKey == "" {
 		emailService = service.ConsoleEmailService{} // config.Load only allows an empty key in dev mode
@@ -131,6 +130,7 @@ func main() {
 	authorityHandler := authority.NewHandler(authorityRepo)
 
 	mediaService := service.NewMediaService(mediaRepo, epochRepo, &s3Adapter{s3Client}, hub, inviteRepo)
+	mediaService.SetTokenUsers(epochRepo)
 	// Deletions queue their objects transactionally, this only deletes them sooner
 	albumService.SetObjectCleaner(mediaService)
 	avatarService := service.NewAvatarService(avatarRepo, &s3Adapter{s3Client}, mediaService, hub, inviteRepo)
@@ -141,7 +141,6 @@ func main() {
 		repository.NewDeletionTicketRepository(rdb), accountDeletions, emailService, cfg.EmailHMACKey)
 
 	blockService := service.NewBlockService(repository.NewBlockRepository(dbPool), epochRepo, linker)
-	reportService := service.NewReportService(repository.NewReportRepository(dbPool), emailService, cfg.ModerationEmail)
 
 	rateLimiter := middleware.NewRateLimiter(rdb)
 	if cfg.DailyCodeEmails > 0 {
@@ -160,7 +159,7 @@ func main() {
 	accountHandler := handler.NewAccountHandler(accountDeletions)
 	backupHandler := handler.NewBackupHandler(service.NewBackupService(backupRepo, hub))
 	webDeletionHandler := handler.NewWebDeletionHandler(webDeletions)
-	safetyHandler := handler.NewSafetyHandler(reportService, blockService)
+	safetyHandler := handler.NewSafetyHandler(blockService)
 	wsHandler := handler.NewWSHandler(hub, ticketStore, sessionRepo)
 
 	r := newRouter(cfg, routes{
@@ -218,7 +217,6 @@ func main() {
 		accountDeletions.Run(cleanupCtx)
 	}()
 	go webDeletions.RunMailer(cleanupCtx)
-	go reportService.RunRetention(cleanupCtx)
 	go hub.RunEviction(cleanupCtx, 30*time.Second, userRepo.InactiveAmong)
 
 	serverErrors := make(chan error, 1)

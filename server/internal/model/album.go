@@ -38,6 +38,23 @@ type AlbumSummary struct {
 	RotationRequired  bool
 	PreviewMedia      []PreviewMedia
 	MemberPreviews    []MemberPreview
+	// Only the owner sees requests
+	RemovalRequests []RemovalRequest
+	// Your photos the owner removed
+	OwnerRemovals []OwnerRemoval
+}
+
+type RemovalRequest struct {
+	ID             uuid.UUID
+	MediaID        uuid.UUID
+	UploadID       uuid.UUID
+	RequesterToken []byte
+	CreatedAt      time.Time
+}
+
+type OwnerRemoval struct {
+	UploadID  uuid.UUID
+	CreatedAt time.Time
 }
 
 type PreviewMedia struct {

@@ -65,7 +65,7 @@ func (h *WSHandler) ServeWS(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, r, apierr.Auth("invalid or expired ticket"))
 		return
 	}
-	// A ticket issued before a suspension, deletion or restore elsewhere must
+	// A ticket issued before a deletion or restore elsewhere must
 	// not open a socket
 	live, err := h.sessions.Live(r.Context(), userID, sessionID)
 	if err != nil {

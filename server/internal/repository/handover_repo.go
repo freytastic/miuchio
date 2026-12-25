@@ -141,7 +141,7 @@ func (r *AlbumRepository) HandoverTx(ctx context.Context, q HandoverRequest) (Ha
 	// FOR SHARE waits out an account deletion being accepted, so the album is
 	// never handed to an account the deletion job has already enumerated
 	rows, err := tx.Query(ctx,
-		`SELECT id, deleting_at IS NOT NULL OR suspended_at IS NOT NULL, ik_pub, lk_pub
+		`SELECT id, deleting_at IS NOT NULL, ik_pub, lk_pub
 		 FROM users WHERE id = ANY($1) ORDER BY id FOR SHARE`,
 		[]uuid.UUID{callerID, successorID},
 	)
@@ -218,6 +218,12 @@ func (r *AlbumRepository) HandoverTx(ctx context.Context, q HandoverRequest) (Ha
 	}
 	if _, err := tx.Exec(ctx,
 		`UPDATE albums SET admin_term = $2 WHERE id = $1`, q.AlbumID, int32(q.Term),
+	); err != nil {
+		return HandoverResult{}, err
+	}
+	// Requests named the old owner, so they must not reach the new one
+	if _, err := tx.Exec(ctx,
+		`DELETE FROM removal_requests WHERE album_id = $1`, q.AlbumID,
 	); err != nil {
 		return HandoverResult{}, err
 	}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"time"
 
 	"github.com/freytastic/miuchio/internal/model"
 	"github.com/freytastic/miuchio/internal/userlink"
@@ -190,11 +191,76 @@ func (r *AlbumRepository) ListForUser(ctx context.Context, userID uuid.UUID) ([]
 	if err != nil {
 		return nil, err
 	}
+	requests, err := r.removalRequestsFor(ctx, handle, ids)
+	if err != nil {
+		return nil, err
+	}
+	removals, err := r.ownerRemovalsFor(ctx, handle, ids)
+	if err != nil {
+		return nil, err
+	}
 	for i := range out {
 		out[i].Summary.PreviewMedia = previews[out[i].ID]
 		out[i].Summary.MemberPreviews = members[out[i].ID]
+		out[i].Summary.RemovalRequests = requests[out[i].ID]
+		out[i].Summary.OwnerRemovals = removals[out[i].ID]
 	}
 	return out, nil
+}
+
+func (r *AlbumRepository) removalRequestsFor(ctx context.Context, handle []byte, ids []uuid.UUID) (map[uuid.UUID][]model.RemovalRequest, error) {
+	rows, err := r.DB.Query(ctx, `
+		SELECT rr.album_id, rr.id, rr.media_id, m.reservation_id, rr.requester_token, rr.created_at
+		FROM removal_requests rr
+		JOIN media m ON m.id = rr.media_id
+		JOIN album_member_identities ami ON ami.album_id = rr.album_id
+		JOIN album_members am ON am.album_id = rr.album_id AND am.member_token = ami.member_token
+		WHERE ami.user_handle = $1 AND am.revoked_at IS NULL AND am.role = 'admin'
+		  AND rr.album_id = ANY($2)
+		ORDER BY rr.created_at, rr.media_id`,
+		handle, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := map[uuid.UUID][]model.RemovalRequest{}
+	for rows.Next() {
+		var albumID uuid.UUID
+		var q model.RemovalRequest
+		if err := rows.Scan(&albumID, &q.ID, &q.MediaID, &q.UploadID, &q.RequesterToken, &q.CreatedAt); err != nil {
+			return nil, err
+		}
+		out[albumID] = append(out[albumID], q)
+	}
+	return out, rows.Err()
+}
+
+func (r *AlbumRepository) ownerRemovalsFor(ctx context.Context, handle []byte, ids []uuid.UUID) (map[uuid.UUID][]model.OwnerRemoval, error) {
+	rows, err := r.DB.Query(ctx, `
+		SELECT o.album_id, o.upload_id, o.created_at
+		FROM owner_removals o
+		JOIN album_member_identities ami ON ami.album_id = o.album_id AND ami.member_token = o.uploader_token
+		JOIN album_members am ON am.album_id = o.album_id AND am.member_token = o.uploader_token
+		WHERE ami.user_handle = $1 AND am.revoked_at IS NULL AND o.album_id = ANY($2)
+		  AND o.created_at >= $3
+		ORDER BY o.created_at, o.upload_id`,
+		handle, ids, time.Now().Add(-OwnerRemovalRetention))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := map[uuid.UUID][]model.OwnerRemoval{}
+	for rows.Next() {
+		var albumID uuid.UUID
+		var o model.OwnerRemoval
+		if err := rows.Scan(&albumID, &o.UploadID, &o.CreatedAt); err != nil {
+			return nil, err
+		}
+		out[albumID] = append(out[albumID], o)
+	}
+	return out, rows.Err()
 }
 
 // Use confirm order bcs media timestamps are hour quantized
@@ -546,6 +612,9 @@ func (r *AlbumRepository) revokeLocked(ctx context.Context, tx pgx.Tx, albumID u
 	if _, err := tx.Exec(ctx,
 		`UPDATE albums SET rotation_required = TRUE WHERE id = $1`, albumID,
 	); err != nil {
+		return Revocation{}, err
+	}
+	if err := forgetMember(ctx, tx, albumID, targetToken); err != nil {
 		return Revocation{}, err
 	}
 	// The periodic sweep deletes the queued object

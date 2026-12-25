@@ -169,7 +169,7 @@ func (r *Repo) recheck(ctx context.Context, tx pgx.Tx, in DeliverMemberInput, ou
 	// FOR SHARE waits out an account deletion being accepted, so neither side
 	// can join an album the deletion job has already enumerated
 	rows, err := tx.Query(ctx,
-		`SELECT id, deleting_at IS NOT NULL OR suspended_at IS NOT NULL, ik_pub, lk_pub FROM users
+		`SELECT id, deleting_at IS NOT NULL, ik_pub, lk_pub FROM users
 		 WHERE id = ANY($1) ORDER BY id FOR SHARE`,
 		[]uuid.UUID{sender, in.UserID},
 	)

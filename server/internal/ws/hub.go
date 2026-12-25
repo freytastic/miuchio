@@ -63,7 +63,7 @@ func (h *Hub) users() []uuid.UUID {
 }
 
 // RunEviction closes connections of accounts that lost access elsewhere, such
-// as a suspension made by the moderation tool in another process
+// as an account deletion accepted by another instance
 func (h *Hub) RunEviction(ctx context.Context, every time.Duration, inactive func(context.Context, []uuid.UUID) ([]uuid.UUID, error)) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()

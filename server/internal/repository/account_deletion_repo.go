@@ -320,6 +320,9 @@ func (r *AccountDeletionRepository) RemoveMembership(ctx context.Context, userID
 		return MembershipRemoval{}, err
 	}
 	out.Keys = append(append(media.Keys, avatars...), covers...)
+	if err := forgetMember(ctx, tx, albumID, m.MemberToken); err != nil {
+		return MembershipRemoval{}, err
+	}
 
 	if out.NotifyUserIDs, err = activeUserIDs(ctx, tx, r.linker, albumID, m.MemberToken); err != nil {
 		return MembershipRemoval{}, err

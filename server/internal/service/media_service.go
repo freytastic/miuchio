@@ -39,7 +39,10 @@ type MediaStore interface {
 	RescheduleObjectCleanupKey(ctx context.Context, key string) (int, error)
 	GetByID(ctx context.Context, mediaID, albumID uuid.UUID) (*model.Media, error)
 	ListConfirmed(ctx context.Context, albumID uuid.UUID) ([]model.Media, error)
-	DeleteOwnedMedia(ctx context.Context, albumID, mediaID uuid.UUID, uploaderToken []byte) (repository.MediaRemoval, error)
+	DeleteMedia(ctx context.Context, albumID, mediaID uuid.UUID, callerToken []byte, upload uuid.UUID) (repository.MediaRemoval, error)
+	RequestRemoval(ctx context.Context, albumID, mediaID uuid.UUID, requesterToken, ownerToken []byte, upload uuid.UUID) (bool, error)
+	KeepMedia(ctx context.Context, albumID, mediaID uuid.UUID, callerToken []byte, upload uuid.UUID) error
+	PurgeOwnerRemovals(ctx context.Context, before time.Time) (int64, error)
 }
 
 type ObjectStore interface {
@@ -70,6 +73,7 @@ type MediaService struct {
 	s3       ObjectStore
 	notifier Notifier
 	lookup   MemberLookup
+	users    AlbumMemberResolver
 	// Runs queued object deletes off the request, tests run them inline
 	spawn func(func())
 }
@@ -358,6 +362,7 @@ func (s *MediaService) ConfirmUpload(ctx context.Context, albumID, mediaID, uplo
 				"mime_type":      row.MimeType,
 				"created_at":     row.CreatedAt,
 				"album_seq":      generation,
+				"upload_id":      row.ReservationID,
 			}
 			if row.ThumbSize != nil {
 				rec["thumb_wrap_nonce"] = base64.StdEncoding.EncodeToString(row.ThumbWrapNonce)
@@ -425,21 +430,82 @@ func (s *MediaService) ListMedia(ctx context.Context, albumID uuid.UUID) ([]mode
 	return out, nil
 }
 
+// Lets a removal request reach the owner's phone
+func (s *MediaService) SetTokenUsers(users AlbumMemberResolver) { s.users = users }
+
 // DeleteMedia removes the row and queues its objects in one transaction, then
 // deletes the objects best effort. A failed delete stays queued for the sweep
-func (s *MediaService) DeleteMedia(ctx context.Context, albumID, mediaID uuid.UUID, callerToken []byte) error {
-	removed, err := s.repo.DeleteOwnedMedia(ctx, albumID, mediaID, callerToken)
+func (s *MediaService) DeleteMedia(ctx context.Context, albumID, mediaID uuid.UUID, callerToken []byte, upload uuid.UUID) error {
+	removed, err := s.repo.DeleteMedia(ctx, albumID, mediaID, callerToken, upload)
 	switch {
 	case errors.Is(err, repository.ErrMediaNotFound), errors.Is(err, repository.ErrAlbumNotFound):
 		return apierr.NotFound("media not found")
+	case errors.Is(err, repository.ErrMediaChanged):
+		return apierr.Conflict("this photo was replaced")
+	case errors.Is(err, repository.ErrUploadRequired):
+		return apierr.Validation("upload is required to delete someone else's photo")
 	case errors.Is(err, repository.ErrMediaNotOwned):
-		return apierr.Forbidden("only the uploader can delete this media")
+		return apierr.Forbidden("only the uploader or the album owner can delete this media")
 	case err != nil:
 		return apierr.Internal("failed to delete media").WithCause(err)
 	}
 	s.CleanupObjectKeys(ctx, removed.Keys)
 	s.EmitMediaDeleted(albumID, removed.MediaIDs)
 	return nil
+}
+
+func (s *MediaService) RequestRemoval(ctx context.Context, albumID, mediaID uuid.UUID, requesterToken, ownerToken []byte, upload uuid.UUID) error {
+	inserted, err := s.repo.RequestRemoval(ctx, albumID, mediaID, requesterToken, ownerToken, upload)
+	switch {
+	case errors.Is(err, repository.ErrMediaNotFound), errors.Is(err, repository.ErrAlbumNotFound):
+		return apierr.NotFound("media not found")
+	case errors.Is(err, repository.ErrMemberRevoked):
+		return apierr.Forbidden("not a member of this album")
+	case errors.Is(err, repository.ErrOwnerChanged):
+		return apierr.Conflict("the album owner changed")
+	case errors.Is(err, repository.ErrMediaChanged):
+		return apierr.Conflict("this photo was replaced")
+	case errors.Is(err, repository.ErrNotRequestable):
+		return apierr.Validation("this photo can be deleted without asking")
+	case err != nil:
+		return apierr.Internal("failed to request removal").WithCause(err)
+	}
+	if inserted {
+		s.emitToMember(albumID, ownerToken, ws.EventAlbumUpdated, map[string]any{"album_id": albumID.String()})
+	}
+	return nil
+}
+
+func (s *MediaService) KeepMedia(ctx context.Context, albumID, mediaID uuid.UUID, callerToken []byte, upload uuid.UUID) error {
+	err := s.repo.KeepMedia(ctx, albumID, mediaID, callerToken, upload)
+	switch {
+	case errors.Is(err, repository.ErrAlbumNotFound):
+		return apierr.NotFound("album not found")
+	case errors.Is(err, repository.ErrMediaChanged):
+		return apierr.Conflict("nothing to keep for this photo")
+	case errors.Is(err, repository.ErrNotAlbumAdmin), errors.Is(err, repository.ErrCallerRevoked):
+		return apierr.Forbidden("only the album owner can keep this photo")
+	case err != nil:
+		return apierr.Internal("failed to keep media").WithCause(err)
+	}
+	return nil
+}
+
+func (s *MediaService) emitToMember(albumID uuid.UUID, token []byte, event string, payload map[string]any) {
+	if s.notifier == nil || s.users == nil {
+		return
+	}
+	go func() {
+		bg := context.Background()
+		user, err := s.users.UserIDByAlbumMemberToken(bg, albumID, token)
+		if err != nil {
+			slog.Warn(event+": lookup failed", "err", err, "album_id", albumID)
+			return
+		}
+		if err := s.notifier.EmitToUsers(bg, []uuid.UUID{user}, event, payload); err != nil {
+			slog.Warn(event+": emit failed", "err", err, "album_id", albumID)
+		}
+	}()
 }
 
 // Offline members converge on their next authoritative listing
@@ -528,6 +594,9 @@ func (s *MediaService) SweepStalePendingUploads(ctx context.Context, before time
 
 func (s *MediaService) RunPendingUploadCleanup(ctx context.Context) {
 	run := func() {
+		if _, err := s.repo.PurgeOwnerRemovals(ctx, time.Now().Add(-repository.OwnerRemovalRetention)); err != nil {
+			slog.ErrorContext(ctx, "owner removal purge failed", "err", err)
+		}
 		stats, err := s.SweepStalePendingUploads(
 			ctx,
 			time.Now().Add(-PendingUploadStaleAfter),

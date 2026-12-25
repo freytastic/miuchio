@@ -168,7 +168,7 @@ func (f *fakeMediaRepo) ListConfirmed(_ context.Context, _ uuid.UUID) ([]model.M
 }
 
 // Mirrors the repository: the row goes and its keys are queued together
-func (f *fakeMediaRepo) DeleteOwnedMedia(_ context.Context, albumID, mediaID uuid.UUID, uploaderToken []byte) (repository.MediaRemoval, error) {
+func (f *fakeMediaRepo) DeleteMedia(_ context.Context, albumID, mediaID uuid.UUID, uploaderToken []byte, _ uuid.UUID) (repository.MediaRemoval, error) {
 	row, ok := f.rows[mediaID]
 	if !ok || row.AlbumID != albumID || !row.Confirmed {
 		return repository.MediaRemoval{}, repository.ErrMediaNotFound
@@ -187,6 +187,16 @@ func (f *fakeMediaRepo) DeleteOwnedMedia(_ context.Context, albumID, mediaID uui
 	return repository.MediaRemoval{MediaIDs: []uuid.UUID{mediaID}, Keys: keys}, nil
 }
 
+func (f *fakeMediaRepo) RequestRemoval(context.Context, uuid.UUID, uuid.UUID, []byte, []byte, uuid.UUID) (bool, error) {
+	return false, nil
+}
+
+func (f *fakeMediaRepo) KeepMedia(context.Context, uuid.UUID, uuid.UUID, []byte, uuid.UUID) error {
+	return nil
+}
+
+func (f *fakeMediaRepo) PurgeOwnerRemovals(context.Context, time.Time) (int64, error) { return 0, nil }
+
 func TestDeleteMedia_DeletesBlobAndThumb(t *testing.T) {
 	svc, repo, s3 := newSvc(&fakeEpochs{cur: 0, exists: true})
 	albumID := uuid.New()
@@ -198,7 +208,7 @@ func TestDeleteMedia_DeletesBlobAndThumb(t *testing.T) {
 		Confirmed: true, UploaderToken: uploader,
 	}
 
-	if err := svc.DeleteMedia(context.Background(), albumID, mediaID, uploader); err != nil {
+	if err := svc.DeleteMedia(context.Background(), albumID, mediaID, uploader, uuid.Nil); err != nil {
 		t.Fatalf("DeleteMedia: %v", err)
 	}
 	want := map[string]bool{"blob1": true, "thumbkey1": true}
@@ -229,7 +239,7 @@ func TestDeleteMedia_KeepsUndeletedObjectsQueued(t *testing.T) {
 	}
 	s3.deleteErr = errors.New("minio unreachable")
 
-	if err := svc.DeleteMedia(context.Background(), albumID, mediaID, uploader); err != nil {
+	if err := svc.DeleteMedia(context.Background(), albumID, mediaID, uploader, uuid.Nil); err != nil {
 		t.Fatalf("DeleteMedia: %v", err)
 	}
 	if _, ok := repo.rows[mediaID]; ok {
@@ -254,7 +264,7 @@ func TestDeleteMedia_TellsMembersToDropIt(t *testing.T) {
 		ID: mediaID, AlbumID: albumID, StorageKey: "blob1", Confirmed: true, UploaderToken: uploader,
 	}
 
-	if err := svc.DeleteMedia(context.Background(), albumID, mediaID, uploader); err != nil {
+	if err := svc.DeleteMedia(context.Background(), albumID, mediaID, uploader, uuid.Nil); err != nil {
 		t.Fatalf("DeleteMedia: %v", err)
 	}
 	deadline := time.Now().Add(time.Second)
@@ -1356,7 +1366,7 @@ func TestDeleteMedia_RejectsAnotherUploader(t *testing.T) {
 	s3.headByKey["key-a"] = headResult{size: 10}
 
 	stranger := bytes.Repeat([]byte{0x02}, 32)
-	if err := svc.DeleteMedia(ctx, albumID, mediaID, stranger); err == nil {
+	if err := svc.DeleteMedia(ctx, albumID, mediaID, stranger, uuid.Nil); err == nil {
 		t.Fatal("any member could delete another member's photo")
 	}
 	if _, ok := repo.rows[mediaID]; !ok {

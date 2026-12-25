@@ -130,11 +130,6 @@ func newDeletionEnv(t *testing.T) *deletionEnv {
 	); err != nil {
 		t.Fatalf("seed session: %v", err)
 	}
-	t.Cleanup(func() {
-		_, _ = env.pool.Exec(context.Background(),
-			`DELETE FROM media_object_cleanup WHERE storage_key = ANY($1)`,
-			append(append(append([]string{}, e.userKeys...), e.keptKeys...), e.otherKeys...))
-	})
 	return e
 }
 
@@ -150,6 +145,10 @@ func (e *deletionEnv) photo(t *testing.T, albumID uuid.UUID, uploader []byte) []
 	); err != nil {
 		t.Fatalf("insert photo: %v", err)
 	}
+	t.Cleanup(func() {
+		_, _ = e.pool.Exec(context.Background(),
+			`DELETE FROM media_object_cleanup WHERE storage_key = ANY($1)`, []string{key, thumb})
+	})
 	return []string{key, thumb}
 }
 
@@ -437,27 +436,43 @@ func TestDeleteAlbumTx_QueuesEveryObjectWithTheRows(t *testing.T) {
 	}
 }
 
-func TestDeleteOwnedMedia_QueuesObjectsAndRefusesOthers(t *testing.T) {
+func TestDeleteMedia_UploaderOrOwnerOnly(t *testing.T) {
 	e := newDeletionEnv(t)
 	ctx := context.Background()
 	userToken, _, err := e.repo.LookupMember(ctx, e.user, e.joined)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var otherPhoto, userPhoto uuid.UUID
-	if err := e.pool.QueryRow(ctx, `SELECT id FROM media WHERE storage_key = $1`, e.otherKeys[0]).Scan(&otherPhoto); err != nil {
+	ownerToken, _, err := e.repo.LookupMember(ctx, e.other, e.joined)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.pool.QueryRow(ctx, `SELECT id FROM media WHERE storage_key = $1`, e.userKeys[2]).Scan(&userPhoto); err != nil {
-		t.Fatal(err)
+	upload := func(key string) (id, reservation uuid.UUID) {
+		t.Helper()
+		if err := e.pool.QueryRow(ctx, `SELECT id, reservation_id FROM media WHERE storage_key = $1`, key).Scan(&id, &reservation); err != nil {
+			t.Fatal(err)
+		}
+		return id, reservation
+	}
+	otherPhoto, otherUpload := upload(e.otherKeys[0])
+	userPhoto, userUpload := upload(e.userKeys[2])
+
+	if _, err := e.media.DeleteMedia(ctx, e.joined, otherPhoto, userToken, uuid.Nil); !errors.Is(err, repository.ErrMediaNotOwned) {
+		t.Fatalf("a member deleting the owner's photo: got %v, want ErrMediaNotOwned", err)
+	}
+	if inserted, err := e.media.RequestRemoval(ctx, e.joined, otherPhoto, userToken, ownerToken, otherUpload); err != nil || !inserted {
+		t.Fatalf("asking the owner about their own photo: inserted %v, err %v", inserted, err)
+	}
+	if _, err := e.media.RequestRemoval(ctx, e.joined, userPhoto, userToken, ownerToken, userUpload); !errors.Is(err, repository.ErrNotRequestable) {
+		t.Fatalf("asking about your own photo: got %v, want ErrNotRequestable", err)
 	}
 
-	if _, err := e.media.DeleteOwnedMedia(ctx, e.joined, otherPhoto, userToken); !errors.Is(err, repository.ErrMediaNotOwned) {
-		t.Fatalf("deleting someone else's photo: got %v, want ErrMediaNotOwned", err)
+	if _, err := e.media.DeleteMedia(ctx, e.joined, userPhoto, ownerToken, uuid.New()); !errors.Is(err, repository.ErrMediaChanged) {
+		t.Fatalf("deleting a replaced upload: got %v, want ErrMediaChanged", err)
 	}
-	removed, err := e.media.DeleteOwnedMedia(ctx, e.joined, userPhoto, userToken)
+	removed, err := e.media.DeleteMedia(ctx, e.joined, userPhoto, ownerToken, userUpload)
 	if err != nil {
-		t.Fatalf("delete: %v", err)
+		t.Fatalf("owner delete: %v", err)
 	}
 	if len(removed.MediaIDs) != 1 || removed.MediaIDs[0] != userPhoto {
 		t.Errorf("removed = %v, want the user's photo", removed.MediaIDs)
@@ -465,8 +480,92 @@ func TestDeleteOwnedMedia_QueuesObjectsAndRefusesOthers(t *testing.T) {
 	if n := e.queued(t, e.userKeys[2:4]); n != 2 {
 		t.Fatalf("queued %d, want the photo and its thumbnail", n)
 	}
-	if n := e.count(t, `SELECT count(*) FROM media WHERE id = $1`, otherPhoto); n != 1 {
-		t.Fatal("another member's photo was removed")
+	if n := e.count(t, `SELECT count(*) FROM owner_removals WHERE upload_id = $1 AND uploader_token = $2`, userUpload, userToken); n != 1 {
+		t.Fatal("the uploader was not left a notice")
+	}
+
+	ownPhoto, ownUpload := upload(e.photo(t, e.joined, userToken)[0])
+	if _, err := e.media.DeleteMedia(ctx, e.joined, ownPhoto, userToken, uuid.Nil); err != nil {
+		t.Fatalf("uploader delete: %v", err)
+	}
+	if n := e.count(t, `SELECT count(*) FROM owner_removals WHERE upload_id = $1`, ownUpload); n != 0 {
+		t.Fatal("deleting your own photo left a notice")
+	}
+
+	ownerDeparted, _, err := e.repo.LookupMember(ctx, e.other, e.departed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keptPhoto, keptUpload := upload(e.keptKeys[0])
+	if _, err := e.media.DeleteMedia(ctx, e.departed, keptPhoto, ownerDeparted, uuid.Nil); !errors.Is(err, repository.ErrUploadRequired) {
+		t.Fatalf("owner delete without the upload: got %v, want ErrUploadRequired", err)
+	}
+	if _, err := e.media.DeleteMedia(ctx, e.departed, keptPhoto, ownerDeparted, keptUpload); err != nil {
+		t.Fatalf("owner deleting a photo left behind: %v", err)
+	}
+	if n := e.count(t, `SELECT count(*) FROM owner_removals WHERE upload_id = $1`, keptUpload); n != 0 {
+		t.Fatal("a notice was kept for someone who left")
+	}
+}
+
+func TestRemovalRequest_AskThenKeep(t *testing.T) {
+	e := newDeletionEnv(t)
+	ctx := context.Background()
+	friendToken, err := e.repo.AddMember(ctx, e.joined, e.friend, "member")
+	if err != nil {
+		t.Fatal(err)
+	}
+	userToken, _, err := e.repo.LookupMember(ctx, e.user, e.joined)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerToken, _, err := e.repo.LookupMember(ctx, e.other, e.joined)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var photo, upload uuid.UUID
+	if err := e.pool.QueryRow(ctx, `SELECT id, reservation_id FROM media WHERE storage_key = $1`, e.userKeys[2]).Scan(&photo, &upload); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := e.media.RequestRemoval(ctx, e.joined, photo, friendToken, userToken, upload); !errors.Is(err, repository.ErrOwnerChanged) {
+		t.Fatalf("asking someone who is not the owner: got %v, want ErrOwnerChanged", err)
+	}
+	if inserted, err := e.media.RequestRemoval(ctx, e.joined, photo, friendToken, ownerToken, upload); err != nil || !inserted {
+		t.Fatalf("ask: inserted %v, err %v", inserted, err)
+	}
+	if inserted, err := e.media.RequestRemoval(ctx, e.joined, photo, friendToken, ownerToken, upload); err != nil || inserted {
+		t.Fatalf("asking twice: inserted %v, err %v, want a quiet no-op", inserted, err)
+	}
+
+	requests := func(user uuid.UUID) int {
+		t.Helper()
+		albums, err := e.repo.ListForUser(ctx, user)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range albums {
+			if a.ID == e.joined {
+				return len(a.Summary.RemovalRequests)
+			}
+		}
+		return 0
+	}
+	if requests(e.other) != 1 || requests(e.user) != 0 || requests(e.friend) != 0 {
+		t.Fatal("only the owner may see the request")
+	}
+
+	if err := e.media.KeepMedia(ctx, e.joined, photo, friendToken, upload); !errors.Is(err, repository.ErrNotAlbumAdmin) {
+		t.Fatalf("a member keeping: got %v, want ErrNotAlbumAdmin", err)
+	}
+	if err := e.media.KeepMedia(ctx, e.joined, photo, ownerToken, uuid.New()); !errors.Is(err, repository.ErrMediaChanged) {
+		t.Fatalf("keeping another upload: got %v, want ErrMediaChanged", err)
+	}
+	if err := e.media.KeepMedia(ctx, e.joined, photo, ownerToken, upload); err != nil {
+		t.Fatalf("keep: %v", err)
+	}
+	if requests(e.other) != 0 {
+		t.Fatal("keep left the request open")
 	}
 }
 

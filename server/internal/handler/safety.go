@@ -10,23 +10,15 @@ import (
 	"github.com/freytastic/miuchio/internal/apierr"
 	"github.com/freytastic/miuchio/internal/middleware"
 	"github.com/freytastic/miuchio/internal/repository"
-	"github.com/freytastic/miuchio/internal/service"
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 )
 
 const (
-	// The sealed report as base64 plus a few small fields
-	reportBodyLimit = 1 << 20
-	blockBodyLimit  = 4 << 10
-
-	MaxReports    = 10
-	ReportsWindow = time.Hour
-	MaxBlocks     = 30
-	BlocksWindow  = time.Hour
+	blockBodyLimit = 4 << 10
+	MaxBlocks      = 30
+	BlocksWindow   = time.Hour
 )
-
-func KeyReports(r *http.Request) string { return perAccountKey(r, "reports:") }
 
 func KeyBlocks(r *http.Request) string { return perAccountKey(r, "blocks:") }
 
@@ -38,10 +30,6 @@ func perAccountKey(r *http.Request, prefix string) string {
 	return "ratelimit:" + prefix + uid.String()
 }
 
-type reportSubmitter interface {
-	Submit(ctx context.Context, albumID uuid.UUID, reporterToken []byte, in service.ReportInput) (uuid.UUID, error)
-}
-
 type blocker interface {
 	Block(ctx context.Context, albumID, callerID uuid.UUID, targetToken []byte) (repository.Block, error)
 	List(ctx context.Context, callerID uuid.UUID) ([]repository.Block, error)
@@ -49,59 +37,11 @@ type blocker interface {
 }
 
 type SafetyHandler struct {
-	reports reportSubmitter
-	blocks  blocker
+	blocks blocker
 }
 
-func NewSafetyHandler(reports reportSubmitter, blocks blocker) *SafetyHandler {
-	return &SafetyHandler{reports: reports, blocks: blocks}
-}
-
-// Report handles POST /albums/{id}/reports
-func (h *SafetyHandler) Report(w http.ResponseWriter, r *http.Request) {
-	_, albumID, token, ok := scopedCaller(w, r)
-	if !ok {
-		return
-	}
-	var req struct {
-		Kind        string  `json:"kind"`
-		MediaID     *string `json:"media_id"`
-		MemberToken string  `json:"member_token"`
-		Sealed      string  `json:"sealed"`
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, reportBodyLimit)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		apierr.Write(w, r, apierr.Validation("invalid request body").WithCause(err))
-		return
-	}
-	in := service.ReportInput{Kind: req.Kind}
-	if req.MediaID != nil {
-		id, err := uuid.Parse(*req.MediaID)
-		if err != nil {
-			apierr.Write(w, r, apierr.Validation("invalid media_id").WithCause(err))
-			return
-		}
-		in.MediaID = &id
-	}
-	var err error
-	if req.MemberToken != "" {
-		if in.MemberToken, err = base64.StdEncoding.DecodeString(req.MemberToken); err != nil {
-			apierr.Write(w, r, apierr.Validation("member_token must be base64").WithCause(err))
-			return
-		}
-	}
-	if in.Sealed, err = base64.StdEncoding.DecodeString(req.Sealed); err != nil {
-		apierr.Write(w, r, apierr.Validation("sealed must be base64").WithCause(err))
-		return
-	}
-	id, err := h.reports.Submit(r.Context(), albumID, token, in)
-	if err != nil {
-		apierr.Write(w, r, err)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(map[string]any{"id": id})
+func NewSafetyHandler(blocks blocker) *SafetyHandler {
+	return &SafetyHandler{blocks: blocks}
 }
 
 // Block handles POST /albums/{id}/blocks

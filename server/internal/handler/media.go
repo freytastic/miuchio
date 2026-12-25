@@ -1,9 +1,11 @@
 package handler
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"time"
 
 	"github.com/freytastic/miuchio/internal/apierr"
 	"github.com/freytastic/miuchio/internal/middleware"
@@ -217,6 +219,10 @@ func mediaRow(m model.Media) map[string]any {
 		"mime_type":      m.MimeType,
 		"created_at":     m.CreatedAt,
 	}
+	// Tells this upload apart from a later one reusing the media id
+	if m.ReservationID != uuid.Nil {
+		row["upload_id"] = m.ReservationID
+	}
 	// Confirm sequence lets clients identify rows added since their last listing
 	if m.AlbumSeq != nil {
 		row["album_seq"] = *m.AlbumSeq
@@ -260,7 +266,40 @@ func (h *MediaHandler) RequestDownloadURL(w http.ResponseWriter, r *http.Request
 	})
 }
 
+const (
+	MaxRemovalRequests    = 30
+	RemovalRequestsWindow = time.Hour
+)
+
+func KeyRemovalRequests(r *http.Request) string { return perAccountKey(r, "removal-requests:") }
+
 func (h *MediaHandler) DeleteMedia(w http.ResponseWriter, r *http.Request) {
+	h.onMedia(w, r, false, func(ctx context.Context, albumID, mediaID uuid.UUID, caller []byte, upload uuid.UUID) error {
+		return h.svc.DeleteMedia(ctx, albumID, mediaID, caller, upload)
+	})
+}
+
+// RequestRemoval handles POST /albums/{id}/media/{mid}/removal-request?owner=&upload=
+func (h *MediaHandler) RequestRemoval(w http.ResponseWriter, r *http.Request) {
+	owner, err := base64.RawURLEncoding.DecodeString(r.URL.Query().Get("owner"))
+	if err != nil || len(owner) == 0 {
+		apierr.Write(w, r, apierr.Validation("invalid owner"))
+		return
+	}
+	h.onMedia(w, r, true, func(ctx context.Context, albumID, mediaID uuid.UUID, caller []byte, upload uuid.UUID) error {
+		return h.svc.RequestRemoval(ctx, albumID, mediaID, caller, owner, upload)
+	})
+}
+
+// KeepMedia handles DELETE /albums/{id}/media/{mid}/removal-request?upload=
+func (h *MediaHandler) KeepMedia(w http.ResponseWriter, r *http.Request) {
+	h.onMedia(w, r, true, h.svc.KeepMedia)
+}
+
+// onMedia passes the upload query value, which pins the upload the caller
+// saw. uuid.Nil when it is optional and absent
+func (h *MediaHandler) onMedia(w http.ResponseWriter, r *http.Request, required bool,
+	act func(ctx context.Context, albumID, mediaID uuid.UUID, callerToken []byte, upload uuid.UUID) error) {
 	albumID, ok := scopedAlbumID(w, r)
 	if !ok {
 		return
@@ -275,7 +314,14 @@ func (h *MediaHandler) DeleteMedia(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, r, apierr.Validation("invalid media id").WithCause(err))
 		return
 	}
-	if err := h.svc.DeleteMedia(r.Context(), albumID, mediaID, memberToken); err != nil {
+	var upload uuid.UUID
+	if raw := r.URL.Query().Get("upload"); raw != "" || required {
+		if upload, err = uuid.Parse(raw); err != nil || upload == uuid.Nil {
+			apierr.Write(w, r, apierr.Validation("invalid upload"))
+			return
+		}
+	}
+	if err := act(r.Context(), albumID, mediaID, memberToken, upload); err != nil {
 		apierr.Write(w, r, err)
 		return
 	}

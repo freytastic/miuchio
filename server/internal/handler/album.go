@@ -155,6 +155,8 @@ func (h *AlbumHandler) ListAlbums(w http.ResponseWriter, r *http.Request) {
 			"rotation_required":   a.Summary.RotationRequired,
 			"preview_media":       previewMediaJSON(a.Summary.PreviewMedia),
 			"member_previews":     memberPreviewsJSON(a.Summary.MemberPreviews),
+			"removal_requests":    removalRequestsJSON(a.Summary.RemovalRequests),
+			"owner_removals":      ownerRemovalsJSON(a.Summary.OwnerRemovals),
 			"cover":               coverJSON(a.Cover),
 		}
 	}
@@ -174,6 +176,28 @@ func previewMediaJSON(in []model.PreviewMedia) []map[string]any {
 			"thumb_size":        p.ThumbSize,
 			"thumb_sha256":      base64.StdEncoding.EncodeToString(p.ThumbSHA256),
 		}
+	}
+	return out
+}
+
+func removalRequestsJSON(in []model.RemovalRequest) []map[string]any {
+	out := make([]map[string]any, len(in))
+	for i, q := range in {
+		out[i] = map[string]any{
+			"id":              q.ID,
+			"media_id":        q.MediaID,
+			"upload_id":       q.UploadID,
+			"requester_token": base64.StdEncoding.EncodeToString(q.RequesterToken),
+			"created_at":      q.CreatedAt,
+		}
+	}
+	return out
+}
+
+func ownerRemovalsJSON(in []model.OwnerRemoval) []map[string]any {
+	out := make([]map[string]any, len(in))
+	for i, o := range in {
+		out[i] = map[string]any{"upload_id": o.UploadID, "created_at": o.CreatedAt}
 	}
 	return out
 }

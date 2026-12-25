@@ -192,10 +192,6 @@ func TestHandover_RefusesASuccessorWhoCannotTakeIt(t *testing.T) {
 			e.exec(`UPDATE users SET deleting_at = now() WHERE id = $1`, e.joiner)
 			return e.member
 		},
-		"is suspended": func(e *handoverEnv) []byte {
-			e.exec(`UPDATE users SET suspended_at = now() WHERE id = $1`, e.joiner)
-			return e.member
-		},
 		"is the admin themselves": func(e *handoverEnv) []byte { return e.admin },
 		"is not in the album":     func(e *handoverEnv) []byte { return make([]byte, 32) },
 	}

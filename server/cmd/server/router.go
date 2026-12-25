@@ -170,11 +170,12 @@ func newRouter(cfg *config.Config, h routes) *mux.Router {
 	scoped.HandleFunc("/media/{mid}/pending", h.media.AbortPendingUpload).Methods(http.MethodDelete)
 	scoped.HandleFunc("/media/{mid}", h.media.DeleteMedia).Methods(http.MethodDelete)
 	scoped.Handle(
-		"/reports",
-		h.limits.StrictMiddleware(handler.KeyReports, handler.MaxReports, handler.ReportsWindow)(
-			http.HandlerFunc(h.safety.Report),
+		"/media/{mid}/removal-request",
+		h.limits.StrictMiddleware(handler.KeyRemovalRequests, handler.MaxRemovalRequests, handler.RemovalRequestsWindow)(
+			http.HandlerFunc(h.media.RequestRemoval),
 		),
 	).Methods(http.MethodPost)
+	scoped.HandleFunc("/media/{mid}/removal-request", h.media.KeepMedia).Methods(http.MethodDelete)
 	scoped.Handle(
 		"/blocks",
 		h.limits.StrictMiddleware(handler.KeyBlocks, handler.MaxBlocks, handler.BlocksWindow)(

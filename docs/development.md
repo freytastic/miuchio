@@ -84,7 +84,6 @@ The server is configured with environment variables. `.env.example` lists the on
 | `DAILY_CODE_EMAILS` | Sign in and deletion code emails per UTC day across the server, 90 by default to stay inside Resend's free 100. `0` turns the cap off |
 | `TRUSTED_PROXY_HEADER` | Header your proxy sets to the one client address, such as `X-Real-IP` on Railway, used to limit code emails per network. `none` when clients connect directly. Required outside dev |
 | `MIN_ANDROID_BUILD`, `MIN_IOS_BUILD` | Oldest app build the server still answers, the `+N` in `client/pubspec.yaml`. Older ones get the update screen. `0`, the default, serves every build. Version 1.0.0 does not say its platform, so either setting above 1 refuses it on both |
-| `MODERATION_EMAIL` | Receives a short alert, with no report content, when someone files a report. Optional |
 | `REVIEW_EMAIL`, `REVIEW_CODE` | A fixed sign in for app store reviewers. Off unless both are set, see `.env.example` for the required shape |
 
 Generate the two Miuchio keys with `openssl rand -base64 32`. Treat them like a database password and never change them on a server with real data: changing either one disconnects every existing account from its albums.
