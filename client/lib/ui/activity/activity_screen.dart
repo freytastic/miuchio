@@ -31,7 +31,13 @@ class ActivityScreen extends StatefulWidget {
   final void Function(String albumId)? onOpenAlbum;
   // Only persisted verification resolves the alerted key
   final Future<void> Function(SafetyNumberChanged event)? onCompare;
+  // True once the owner deleted or kept the photo, asked about by every
+  // request in the group
+  final Future<bool> Function(List<RemovalRequested> group,
+      {required bool delete})? onRemoval;
   final void Function(bool unread)? onUnreadChanged;
+  // Background comparisons that may have changed the store
+  final Stream<void>? changes;
 
   const ActivityScreen({
     super.key,
@@ -42,7 +48,9 @@ class ActivityScreen extends StatefulWidget {
     this.thumb,
     this.onOpenAlbum,
     this.onCompare,
+    this.onRemoval,
     this.onUnreadChanged,
+    this.changes,
   });
 
   @override
@@ -62,15 +70,22 @@ class _ActivityScreenState extends State<ActivityScreen>
   bool _security = false;
   List<StoredActivity> _rows = const [];
   bool _loading = true;
+  StreamSubscription<void>? _changed;
+  // Only the newest read may land, a slow earlier one must not undo it
+  int _reads = 0;
+  // Photos whose Delete or Keep is still in flight
+  final Set<String> _answering = {};
 
   @override
   void initState() {
     super.initState();
     _load();
+    _changed = widget.changes?.listen((_) => unawaited(_reread()));
   }
 
   @override
   void dispose() {
+    _changed?.cancel();
     _g.dispose();
     for (final s in _scrolls) {
       s.dispose();
@@ -123,13 +138,15 @@ class _ActivityScreenState extends State<ActivityScreen>
     } catch (_) {
       // Show stored activity even if refresh fails
     }
+    if (!mounted) return;
     await _reread();
-    widget.onUnreadChanged?.call(_rows.any((r) => !r.seen));
+    if (mounted) widget.onUnreadChanged?.call(_rows.any((r) => !r.seen));
   }
 
   Future<void> _reread() async {
+    final ticket = ++_reads;
     final rows = await widget.store.read();
-    if (!mounted) return;
+    if (!mounted || ticket != _reads) return;
     setState(() {
       _rows = rows;
       _loading = false;
@@ -138,7 +155,22 @@ class _ActivityScreenState extends State<ActivityScreen>
 
   Future<void> _compare(SafetyNumberChanged e) async {
     await widget.onCompare?.call(e);
-    await _reread();
+    if (mounted) await _reread();
+  }
+
+  Future<void> _answer(List<RemovalRequested> group, bool delete) async {
+    final photo = _photoKey(group.first);
+    if (!_answering.add(photo)) return;
+    setState(() {});
+    try {
+      final answered = await widget.onRemoval?.call(group, delete: delete);
+      if (answered != true || !mounted) return;
+      await _reread();
+      if (mounted) widget.onUnreadChanged?.call(_rows.any((r) => !r.seen));
+    } finally {
+      _answering.remove(photo);
+      if (mounted) setState(() {});
+    }
   }
 
   void _go(ActivityEvent e) {
@@ -169,6 +201,8 @@ class _ActivityScreenState extends State<ActivityScreen>
             thumb: widget.thumb,
             onGo: _go,
             onCompare: (e) => unawaited(_compare(e)),
+            onRemoval: (e, delete) => unawaited(_answer(e, delete)),
+            answering: _answering,
             onSeen: _seen,
           ),
         ),
@@ -212,12 +246,16 @@ class _ActivityScreenState extends State<ActivityScreen>
                           ? ActivityCopy.activity
                           : ActivityCopy.security,
                       onTap: _swap,
-                      child: AnimatedBuilder(
-                        animation: _g,
-                        builder: (_, __) => _Switch(
-                          alarm: alarm,
-                          opacity: [for (final o in _labelOpacity) o.value],
-                          dy: [for (final y in _labelDy) y.value],
+                      // Both targets stay painted, so their text would join
+                      // the label as "Security Activity"
+                      child: ExcludeSemantics(
+                        child: AnimatedBuilder(
+                          animation: _g,
+                          builder: (_, __) => _Switch(
+                            alarm: alarm,
+                            opacity: [for (final o in _labelOpacity) o.value],
+                            dy: [for (final y in _labelDy) y.value],
+                          ),
                         ),
                       ),
                     ),
@@ -327,6 +365,8 @@ class _Pane extends StatelessWidget {
   final ActivityThumb? thumb;
   final void Function(ActivityEvent e) onGo;
   final void Function(SafetyNumberChanged e) onCompare;
+  final void Function(List<RemovalRequested> group, bool delete) onRemoval;
+  final Set<String> answering;
   final void Function(List<String> ids) onSeen;
 
   const _Pane({
@@ -341,6 +381,8 @@ class _Pane extends StatelessWidget {
     required this.thumb,
     required this.onGo,
     required this.onCompare,
+    required this.onRemoval,
+    required this.answering,
     required this.onSeen,
   });
 
@@ -362,9 +404,23 @@ class _Pane extends StatelessWidget {
               if (_unverified(r.event)) r
           ]
         : const <StoredActivity>[];
+    // Answered on the spot, so they sit above the days rather than in them,
+    // one card per photo however many asked
+    final requests = security
+        ? const <List<StoredActivity>>[]
+        : _groupBy(
+            [
+              for (final r in rows)
+                if (r.event is RemovalRequested &&
+                    shelf(r.event.albumId) != null)
+                  r
+            ],
+            (r) => _photoKey(r.event as RemovalRequested),
+          ).map((g) => g.$2).toList();
     final rest = [
       for (final r in rows)
         if (!alarms.contains(r) &&
+            r.event is! RemovalRequested &&
             (security
                 ? r.event.lane == ActivityLane.security
                 : r.event is! SafetyNumberChanged))
@@ -399,7 +455,9 @@ class _Pane extends StatelessWidget {
                     child: child),
               ),
               child: Column(
-                key: ValueKey(alarms.map((r) => r.event.id).join()),
+                key: ValueKey([...alarms, ...requests.expand((g) => g)]
+                    .map((r) => r.event.id)
+                    .join()),
                 children: [
                   for (final r in alarms)
                     _seen(
@@ -409,6 +467,17 @@ class _Pane extends StatelessWidget {
                           names: names,
                           onCompare: onCompare,
                         )),
+                  for (final g in requests)
+                    _seen(
+                        g,
+                        _Request(
+                          group: [for (final r in g) r.event as RemovalRequested],
+                          names: names,
+                          thumb: thumb,
+                          busy: answering.contains(
+                              _photoKey(g.first.event as RemovalRequested)),
+                          onAnswer: onRemoval,
+                        )),
                 ],
               ),
             ),
@@ -416,7 +485,10 @@ class _Pane extends StatelessWidget {
               security
                   ? _securityDay(days[d].$1, days[d].$2, d == 0)
                   : _timelineDay(context, days[d].$1, days[d].$2, d == 0),
-            if (!loading && rest.isEmpty && alarms.isEmpty) ...[
+            if (!loading &&
+                rest.isEmpty &&
+                alarms.isEmpty &&
+                requests.isEmpty) ...[
               const SizedBox(height: 9),
               Text(ActivityCopy.empty, style: Warm.acExplain),
             ],
@@ -468,7 +540,15 @@ class _Pane extends StatelessWidget {
             ]),
           ),
           for (final (albumId, list) in _groupBy(of, (r) => r.event.albumId))
-            _seen(list, () {
+            // An album not yet opened shows only that you were invited, so
+            // only the invitation counts as read
+            _seen(
+                shelf(albumId) == true
+                    ? [
+                        for (final r in list)
+                          if (r.event is InvitedToAlbum) r
+                      ]
+                    : list, () {
               final gated = shelf(albumId);
               if (gated == null) return _item(list.first.event);
               final photos = [
@@ -660,6 +740,95 @@ class _Alarm extends StatelessWidget {
   }
 }
 
+class _Request extends StatelessWidget {
+  final List<RemovalRequested> group;
+  final ActivityNames names;
+  final ActivityThumb? thumb;
+  final bool busy;
+  final void Function(List<RemovalRequested> group, bool delete) onAnswer;
+
+  const _Request({
+    required this.group,
+    required this.names,
+    required this.thumb,
+    required this.busy,
+    required this.onAnswer,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final event = group.first;
+    final line = requestLine(group, names);
+    final t = thumb;
+    Widget button(String label, bool delete, Color fill, TextStyle style) =>
+        ActivityPress(
+          label: label,
+          onTap: busy ? null : () => onAnswer(group, delete),
+          child: Container(
+            key: ValueKey('request-${delete ? 'delete' : 'keep'}'),
+            height: 38,
+            padding: const EdgeInsets.symmetric(horizontal: 17),
+            decoration: BoxDecoration(
+              color: fill,
+              borderRadius: BorderRadius.circular(24),
+            ),
+            child: Center(widthFactor: 1, child: Text(label, style: style)),
+          ),
+        );
+    return Container(
+      margin: const EdgeInsets.only(top: 20, bottom: 1),
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF3ECE3),
+        borderRadius: BorderRadius.circular(19),
+        border: Border.all(
+            color: const Color(0x163B281E),
+            width: 0.6,
+            strokeAlign: BorderSide.strokeAlignInside),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(9),
+              child: SizedBox.square(
+                dimension: 52,
+                child: ColoredBox(
+                  color: const Color(0xFFEBE5DB),
+                  child: t == null ? null : t(event.record),
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text.rich(TextSpan(children: [
+                    TextSpan(text: line.lead, style: Warm.acLead),
+                    TextSpan(text: line.rest, style: Warm.acLine),
+                  ])),
+                  const SizedBox(height: 2),
+                  Text('${line.where} · ${dayLabel(event.at)}',
+                      style: Warm.acMuted),
+                ],
+              ),
+            ),
+          ]),
+          const SizedBox(height: 12),
+          Row(children: [
+            button(ActivityCopy.deletePhoto, true, Warm.cta, Warm.acAction),
+            const SizedBox(width: 8),
+            button(ActivityCopy.keepPhoto, false, const Color(0xFFEAE3DA),
+                Warm.acPill),
+          ]),
+        ],
+      ),
+    );
+  }
+}
+
 // Marks its events read once most of it has stayed in view for a moment,
 // and only while its pane is the one showing
 class _Seen extends StatefulWidget {
@@ -761,6 +930,8 @@ List<(K, List<T>)> _groupBy<K, T>(List<T> list, K Function(T) key) {
   return out;
 }
 
+String _photoKey(RemovalRequested e) => '${e.albumId}:${e.mediaId}';
+
 String? _personToken(ActivityEvent e) => switch (e) {
       SafetyNumberChanged() => e.peerToken,
       MemberJoined() => e.memberToken,
@@ -784,5 +955,6 @@ IconData? _glyph(ActivityEvent e) => switch (e) {
       OwnerChanged() => Icons.verified_user_outlined,
       InvitedToAlbum() => Icons.photo_album_outlined,
       RemovedFromAlbum() => Icons.block_rounded,
+      PhotosRemovedByOwner() => Icons.delete_outline_rounded,
       _ => null,
     };

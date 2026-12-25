@@ -160,3 +160,35 @@ class PhotosAdded extends ActivityEvent {
   @override
   ActivityLane get lane => ActivityLane.albums;
 }
+
+// A member asked you, the owner, to remove a photo. Stays until the photo is
+// deleted or kept
+class RemovalRequested extends ActivityEvent {
+  final String requesterToken;
+  final String mediaId;
+  final MediaRecord record;
+  const RemovalRequested({
+    required super.id,
+    required super.albumId,
+    required super.at,
+    required this.requesterToken,
+    required this.mediaId,
+    required this.record,
+  });
+
+  @override
+  ActivityLane get lane => ActivityLane.albums;
+}
+
+class PhotosRemovedByOwner extends ActivityEvent {
+  final int count;
+  const PhotosRemovedByOwner({
+    required super.id,
+    required super.albumId,
+    required super.at,
+    required this.count,
+  });
+
+  @override
+  ActivityLane get lane => ActivityLane.albums;
+}

@@ -83,7 +83,6 @@ import 'package:miuchio/domain/avatar/avatar_publisher.dart';
 import 'package:miuchio/domain/backup/backup_restore.dart';
 import 'package:miuchio/domain/backup/restore_hold.dart';
 import 'package:miuchio/domain/backup/backup_writer.dart';
-import 'package:miuchio/domain/safety/reporter.dart';
 import 'package:miuchio/domain/upload/upload_coordinator.dart';
 import 'package:miuchio/e2ee/album_keys.dart';
 import 'package:miuchio/e2ee/backup_mutations.dart';
@@ -140,7 +139,6 @@ void main() async {
   final sodium = await SodiumSumoInit.init();
   Sign.bindSodium(sodium);
   Kex.bindSodium(sodium);
-  SealedBox.bindSodium(sodium);
 
   installErrorHandlers();
 
@@ -817,9 +815,6 @@ void main() async {
         ListenableProvider<SeenStore>.value(value: seenStore),
         ChangeNotifierProvider<SafetyStore>.value(value: safetyStore),
         Provider<SafetyApi>.value(value: safetyApi),
-        Provider<Reporter>.value(
-            value: Reporter(
-                api: safetyApi, aks: albumKeyStore, cache: mediaCacheManager)),
         Provider<SodiumSumo>.value(value: sodium),
         Provider<MediaApi>.value(value: mediaApi),
         ChangeNotifierProvider<UploadQueueModel>.value(value: uploadQueue),

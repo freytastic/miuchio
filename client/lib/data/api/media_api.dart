@@ -284,8 +284,27 @@ class MediaApi implements MediaApiInterface {
     return resp.bodyBytes;
   }
 
-  Future<void> deleteMedia(String albumId, String mediaId) async {
-    await _api.delete('/albums/$albumId/media/$mediaId');
+  // ownerToken is the owner the requester confirmed, so a handover in between
+  // fails instead of reaching someone else
+  Future<void> requestRemoval(
+      String albumId, String mediaId, String ownerToken, String upload) {
+    final owner = base64Url
+        .encode(base64.decode(base64.normalize(ownerToken)))
+        .replaceAll('=', '');
+    return _api.post('/albums/$albumId/media/$mediaId/removal-request'
+        '?owner=$owner&upload=$upload');
+  }
+
+  // The owner turning down every request for this upload
+  Future<void> keepMedia(String albumId, String mediaId, String upload) =>
+      _api.delete(
+          '/albums/$albumId/media/$mediaId/removal-request?upload=$upload');
+
+  // upload pins the upload the caller saw, since media ids can be reused
+  Future<void> deleteMedia(String albumId, String mediaId,
+      {String? upload}) async {
+    final query = upload == null ? '' : '?upload=$upload';
+    await _api.delete('/albums/$albumId/media/$mediaId$query');
   }
 
   void dispose() => _s3.close();

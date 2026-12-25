@@ -26,6 +26,25 @@ class LineCopy {
 const String removedNote = 'You were removed, or the album was deleted. Its '
     'photos are being removed from this phone.';
 
+// One photo asked about by one or more members
+LineCopy requestLine(List<RemovalRequested> group, ActivityNames names) {
+  final albumId = group.first.albumId;
+  final who = [
+    for (final e in group) names.memberName(albumId, e.requesterToken)
+  ];
+  final lead = switch (who.length) {
+    1 => who[0],
+    2 => '${who[0]} and ${who[1]}',
+    3 => '${who[0]}, ${who[1]} and ${who[2]}',
+    _ => '${who[0]}, ${who[1]} and ${who.length - 2} others',
+  };
+  return LineCopy(
+    lead: lead,
+    rest: ' asked to remove this',
+    where: names.albumTitle(albumId),
+  );
+}
+
 LineCopy lineFor(ActivityEvent e, ActivityNames names) {
   final where = names.albumTitle(e.albumId);
   return switch (e) {
@@ -74,6 +93,14 @@ LineCopy lineFor(ActivityEvent e, ActivityNames names) {
         lead: 'You',
         rest: "'re no longer in $where",
         where: 'No longer on your shelf',
+      ),
+    RemovalRequested() => requestLine([e], names),
+    PhotosRemovedByOwner() => LineCopy(
+        lead: 'The owner',
+        rest: e.count == 1
+            ? ' removed your photo'
+            : ' removed ${e.count} of your photos',
+        where: where,
       ),
   };
 }
@@ -141,6 +168,9 @@ abstract class ActivityCopy {
   static const review = 'Review';
   static const open = 'Open';
   static const compare = 'Compare codes';
+  static const deletePhoto = 'Delete';
+  static const keepPhoto = 'Keep';
+  static const answerFailed = "Couldn't do that";
   static String codeChanged(String who) => "$who's security code changed";
   static String compareBody(String who) =>
       'Compare codes with $who in person before trusting new photos from '

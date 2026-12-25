@@ -14,7 +14,8 @@ class _GatedMediaApi extends MediaApi {
   _GatedMediaApi() : super(ApiClient());
 
   @override
-  Future<void> deleteMedia(String albumId, String mediaId) => gate.future;
+  Future<void> deleteMedia(String albumId, String mediaId, {String? upload}) =>
+      gate.future;
 
   @override
   void dispose() {}

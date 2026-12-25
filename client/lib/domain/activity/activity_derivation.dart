@@ -1,3 +1,5 @@
+import 'package:miuchio/data/models/album_summary.dart';
+
 import 'activity_event.dart';
 
 // What the last authoritative shelf summary said about one album
@@ -15,6 +17,8 @@ class AlbumSnapshot {
   // The chosen cover and who set it, null while the newest photo leads
   final String? coverId;
   final String? coverSetBy;
+  final List<RemovalRequest> removalRequests;
+  final List<OwnerRemoval> ownerRemovals;
 
   const AlbumSnapshot({
     required this.albumId,
@@ -28,6 +32,8 @@ class AlbumSnapshot {
     this.membersComplete = true,
     this.coverId,
     this.coverSetBy,
+    this.removalRequests = const [],
+    this.ownerRemovals = const [],
   });
 }
 
@@ -39,14 +45,21 @@ List<ActivityEvent> deriveActivity({
   required Map<String, AlbumSnapshot> current,
   required DateTime now,
 }) {
-  // Emitting a row per historical photo would bury the user on first launch,
-  // so the first pass only learns the baseline
-  if (previous == null) return const [];
-
-  final out = <ActivityEvent>[];
   // Reused member tokens need observation time to distinguish later rejoins
   // The recorder commits rows and snapshot together to prevent duplicates
   final seen = now.millisecondsSinceEpoch;
+
+  // Emitting a row per historical photo would bury the user on first launch,
+  // so the first pass only learns the baseline. Owner removals are the
+  // exception, a restored phone would otherwise never hear of them
+  if (previous == null) {
+    return [
+      for (final album in current.values)
+        ..._removedByOwner(album, const [], seen),
+    ];
+  }
+
+  final out = <ActivityEvent>[];
 
   for (final album in current.values) {
     var before = previous[album.albumId];
@@ -61,6 +74,7 @@ List<ActivityEvent> deriveActivity({
           albumId: album.albumId,
           at: now,
         ));
+        out.addAll(_removedByOwner(album, const [], seen));
         continue;
       }
       // Model a new owned album from its empty, owner only baseline
@@ -101,6 +115,8 @@ List<ActivityEvent> deriveActivity({
         setBy: setBy,
       ));
     }
+
+    out.addAll(_removedByOwner(album, before.ownerRemovals, seen));
 
     final mine = album.myRole == 'admin';
     if (before.myRole != null &&
@@ -146,4 +162,49 @@ List<ActivityEvent> deriveActivity({
   }
 
   return out;
+}
+
+List<ActivityEvent> _removedByOwner(
+    AlbumSnapshot album, List<OwnerRemoval> before, int seen) {
+  final known = {for (final r in before) r.uploadId};
+  final removed = [
+    for (final r in album.ownerRemovals)
+      if (!known.contains(r.uploadId)) r
+  ];
+  if (removed.isEmpty) return const [];
+  return [
+    PhotosRemovedByOwner(
+      id: 'ownerremoved:${album.albumId}:$seen',
+      albumId: album.albumId,
+      at: removed.map((r) => r.at).reduce((a, b) => a.isAfter(b) ? a : b),
+      count: removed.length,
+    )
+  ];
+}
+
+String removalRequestId(String albumId, RemovalRequest r) =>
+    'removal:$albumId:${r.id}';
+
+// Requests mirror the server rather than its history. previous holds only
+// the requests already recorded, so the first observation offers them all
+({List<(String, RemovalRequest)> open, List<String> gone}) diffRemovalRequests({
+  required Map<String, AlbumSnapshot>? previous,
+  required Map<String, AlbumSnapshot> current,
+}) {
+  final recorded = {
+    for (final a in (previous ?? const <String, AlbumSnapshot>{}).values)
+      for (final r in a.removalRequests) removalRequestId(a.albumId, r)
+  };
+  final live = {
+    for (final a in current.values)
+      for (final r in a.removalRequests) removalRequestId(a.albumId, r)
+  };
+  return (
+    open: [
+      for (final a in current.values)
+        for (final r in a.removalRequests)
+          if (!recorded.contains(removalRequestId(a.albumId, r))) (a.albumId, r)
+    ],
+    gone: [for (final id in recorded) if (!live.contains(id)) id],
+  );
 }

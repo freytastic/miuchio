@@ -15,7 +15,8 @@ Future<bool> deletePhoto({
 }) async {
   app.hideMedia(albumId, record.id);
   try {
-    await media.deleteMedia(albumId, record.id);
+    // Refused if the id now holds another upload than the one shown
+    await media.deleteMedia(albumId, record.id, upload: record.uploadId);
   } catch (_) {
     app.unhideMedia(albumId, record.id);
     return false;

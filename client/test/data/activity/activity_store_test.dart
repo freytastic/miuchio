@@ -277,6 +277,37 @@ void main() {
 
       expect(await store.read(), hasLength(1));
     });
+
+    // The server keeps an unanswered request, so the phone must too
+    test('an open removal request outlives the window', () async {
+      final old = DateTime.utc(2026, 1, 1);
+      await store.record([
+        photos('stale', when: old),
+        RemovalRequested(
+          id: 'removal:album-1:r1',
+          albumId: 'album-1',
+          at: old,
+          requesterToken: 'ana',
+          mediaId: 'm1',
+          record: MediaRecord(
+            id: 'm1',
+            albumId: 'album-1',
+            uploaderToken: 'noor',
+            wrapNonce: Uint8List(12),
+            wrapTagCT: Uint8List(48),
+            epochTag: 2,
+            blobSize: 10,
+            blobSha256: Uint8List(32),
+            mediaType: 'photo',
+            mimeType: 'image/jpeg',
+            createdAt: old,
+          ),
+        ),
+      ]);
+      await store.prune(albumRowsBefore: DateTime.utc(2026, 6, 1));
+
+      expect((await store.read()).single.event, isA<RemovalRequested>());
+    });
   });
 
   group('the shelf snapshot', () {

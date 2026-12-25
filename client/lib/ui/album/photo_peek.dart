@@ -27,12 +27,14 @@ class PhotoPeek extends StatefulWidget {
   final Animation<double> entry;
   final String? uploaderName;
   final Widget? uploaderFace;
-  final bool isOwner;
+  final PhotoAction action;
+  // False when the owner deletes someone else's photo
+  final bool mine;
   final Future<void> Function() onDelete;
   final String albumTitle;
   final ValueChanged<bool> onOpen;
-  // True once a report went out, which closes the peek
-  final Future<bool> Function() onReport;
+  // True once the owner was asked, which closes the peek
+  final Future<bool> Function() onAsk;
   final double aspectRatio;
   final WidgetBuilder previewBuilder;
   final PeekFullImageBuilder fullImageBuilder;
@@ -42,11 +44,12 @@ class PhotoPeek extends StatefulWidget {
     super.key,
     required this.record,
     required this.uploaderName,
-    required this.isOwner,
+    required this.action,
+    this.mine = true,
     required this.onDelete,
     required this.albumTitle,
     required this.onOpen,
-    required this.onReport,
+    required this.onAsk,
     required this.aspectRatio,
     required this.previewBuilder,
     required this.fullImageBuilder,
@@ -60,11 +63,12 @@ class PhotoPeek extends StatefulWidget {
     required MediaRecord record,
     required String? uploaderName,
     Widget? uploaderFace,
-    required bool isOwner,
+    required PhotoAction action,
+    bool mine = true,
     required Future<void> Function() onDelete,
     required String albumTitle,
     required ValueChanged<bool> onOpen,
-    required Future<bool> Function() onReport,
+    required Future<bool> Function() onAsk,
     required double aspectRatio,
     required WidgetBuilder previewBuilder,
     required PeekFullImageBuilder fullImageBuilder,
@@ -76,11 +80,12 @@ class PhotoPeek extends StatefulWidget {
           record: record,
           uploaderName: uploaderName,
           uploaderFace: uploaderFace,
-          isOwner: isOwner,
+          action: action,
+          mine: mine,
           onDelete: onDelete,
           albumTitle: albumTitle,
           onOpen: onOpen,
-          onReport: onReport,
+          onAsk: onAsk,
           aspectRatio: aspectRatio,
           previewBuilder: previewBuilder,
           fullImageBuilder: fullImageBuilder,
@@ -158,7 +163,9 @@ class _PhotoPeekState extends State<PhotoPeek> with TickerProviderStateMixin {
 
   Future<void> _confirmDelete() async {
     if (await askDeletePhotos(context,
-        album: widget.albumTitle, photos: [widget.record])) {
+        album: widget.albumTitle,
+        photos: [widget.record],
+        others: widget.mine ? 0 : 1)) {
       await widget.onDelete();
     }
   }
@@ -169,8 +176,8 @@ class _PhotoPeekState extends State<PhotoPeek> with TickerProviderStateMixin {
     widget.onOpen(details);
   }
 
-  Future<void> _report() async {
-    if (await widget.onReport() && mounted) Navigator.of(context).pop();
+  Future<void> _ask() async {
+    if (await widget.onAsk() && mounted) Navigator.of(context).pop();
   }
 
   void _keepOpen() {}
@@ -253,11 +260,11 @@ class _PhotoPeekState extends State<PhotoPeek> with TickerProviderStateMixin {
                                   from: 10,
                                   scaleFrom: 0.96,
                                   child: PeekDock(
-                                    owner: widget.isOwner,
+                                    action: widget.action,
                                     onOpen: () => _open(false),
                                     onDetails: () => _open(true),
                                     onDelete: _confirmDelete,
-                                    onReport: _report,
+                                    onAsk: _ask,
                                   ),
                                 ),
                               ],

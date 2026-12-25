@@ -19,6 +19,10 @@ class AlbumModel {
   final int mediaGeneration;
   final List<PreviewMedia> previewMedia;
   final List<MemberPreview> memberPreviews;
+  // Only the owner gets requests. Both are null when restored from disk,
+  // since they are kept out of the unencrypted shelf cache
+  final List<RemovalRequest>? removalRequests;
+  final List<OwnerRemoval>? ownerRemovals;
 
   // False when summary values are unknown rather than zero
   final bool hasSummary;
@@ -41,6 +45,8 @@ class AlbumModel {
     this.mediaGeneration = 0,
     this.previewMedia = const [],
     this.memberPreviews = const [],
+    this.removalRequests,
+    this.ownerRemovals,
     this.hasSummary = false,
     this.rotationRequired = false,
     this.cover,
@@ -69,6 +75,8 @@ class AlbumModel {
         mediaGeneration: mediaGeneration ?? this.mediaGeneration,
         previewMedia: previewMedia ?? this.previewMedia,
         memberPreviews: memberPreviews,
+        removalRequests: removalRequests,
+        ownerRemovals: ownerRemovals,
         hasSummary: hasSummary ?? this.hasSummary,
         rotationRequired: rotationRequired ?? this.rotationRequired,
         cover: cover,
@@ -96,6 +104,12 @@ class AlbumModel {
       mediaGeneration: (json['media_generation'] as num?)?.toInt() ?? 0,
       previewMedia: _list(json['preview_media'], PreviewMedia.tryFromJson),
       memberPreviews: _list(json['member_previews'], MemberPreview.tryFromJson),
+      removalRequests: json.containsKey('removal_requests')
+          ? _list(json['removal_requests'], RemovalRequest.tryFromJson)
+          : null,
+      ownerRemovals: json.containsKey('owner_removals')
+          ? _list(json['owner_removals'], OwnerRemoval.tryFromJson)
+          : null,
       rotationRequired: json['rotation_required'] as bool? ?? false,
       cover: CoverRef.tryFromJson(json['cover']),
     );

@@ -244,7 +244,7 @@ class AlbumTopBar extends StatelessWidget {
 class SelectTopBar extends StatelessWidget {
   final bool visible;
   final int count;
-  final int mine;
+  final int deletable;
   final bool allSelected;
   final VoidCallback onClose;
   final VoidCallback onSelectAll;
@@ -253,7 +253,7 @@ class SelectTopBar extends StatelessWidget {
     super.key,
     required this.visible,
     required this.count,
-    required this.mine,
+    required this.deletable,
     required this.allSelected,
     required this.onClose,
     required this.onSelectAll,
@@ -285,7 +285,7 @@ class SelectTopBar extends StatelessWidget {
               ),
               Expanded(
                 child: Text(
-                  AlbumCopy.selectedCount(count, mine),
+                  AlbumCopy.selectedCount(count, deletable),
                   key: const Key('select-count'),
                   textAlign: TextAlign.center,
                   overflow: TextOverflow.ellipsis,

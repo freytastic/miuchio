@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:miuchio/data/storage/media_cache_manager.dart';
 import 'package:miuchio/e2ee/media_record.dart';
 import 'package:miuchio/ui/album/album_copy.dart';
+import 'package:miuchio/ui/album/peek_dock.dart';
 import 'package:miuchio/ui/screens/photo_viewer_screen.dart';
 
 MediaRecord _shot(String id) => MediaRecord(
@@ -56,7 +57,8 @@ void main() {
                 cache: _NoCache(),
                 nameOf: (_) => 'Ana',
                 faceOf: (_, size) => SizedBox(width: size, height: size),
-                isOwner: (_) => owner,
+                isMine: (_) => owner,
+                actionFor: (_) => owner ? PhotoAction.delete : PhotoAction.none,
                 onDelete: onDelete ??
                     (r) async {
                       if (!deleteWorks) return false;

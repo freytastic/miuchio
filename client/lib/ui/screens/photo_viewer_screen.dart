@@ -46,11 +46,11 @@ class PhotoViewerScreen extends StatefulWidget {
   final MediaCacheManager cache;
   final String? Function(String token) nameOf;
   final Widget Function(String token, double size) faceOf;
-  final bool Function(MediaRecord record) isOwner;
+  final bool Function(MediaRecord record) isMine;
+  final PhotoAction Function(MediaRecord record) actionFor;
   // The page goes at once, false brings it back
   final Future<bool> Function(MediaRecord record) onDelete;
-  // Offered on photos that aren't yours
-  final Future<void> Function(MediaRecord record)? onReport;
+  final Future<void> Function(MediaRecord record)? onAsk;
   final Widget Function(MediaRecord record, int cacheWidth)? imageBuilder;
   final String albumTitle;
   // Opened from the peek's Details: the details come up over the photo
@@ -65,9 +65,10 @@ class PhotoViewerScreen extends StatefulWidget {
     required this.cache,
     required this.nameOf,
     required this.faceOf,
-    required this.isOwner,
+    required this.isMine,
+    required this.actionFor,
     required this.onDelete,
-    this.onReport,
+    this.onAsk,
     this.imageBuilder,
   });
 
@@ -132,12 +133,12 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen>
   }
 
   String? _nameOf(MediaRecord r) =>
-      widget.isOwner(r) ? AlbumCopy.you : widget.nameOf(r.uploaderToken);
+      widget.isMine(r) ? AlbumCopy.you : widget.nameOf(r.uploaderToken);
 
   Future<void> _details() {
     final record = _current;
-    final report = widget.onReport;
-    final mine = widget.isOwner(record);
+    final ask = widget.onAsk;
+    final mine = widget.isMine(record);
     return showPhotoDetails(
       context,
       record: record,
@@ -146,7 +147,9 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen>
       mine: mine,
       album: widget.albumTitle,
       position: AlbumCopy.position(_index + 1, _records.length),
-      onReport: report == null || mine ? null : () => report(record),
+      onAsk: ask == null || widget.actionFor(record) != PhotoAction.ask
+          ? null
+          : () => ask(record),
     );
   }
 
@@ -206,7 +209,9 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen>
     // Chosen before the sheet opens, a restore underneath can move _current
     final record = _current;
     if (!await askDeletePhotos(context,
-            album: widget.albumTitle, photos: [record]) ||
+            album: widget.albumTitle,
+            photos: [record],
+            others: widget.isMine(record) ? 0 : 1) ||
         !mounted) {
       return;
     }
@@ -341,7 +346,7 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen>
                       cache: widget.cache,
                       onPick: (i) => _pages.jumpToPage(i),
                     ),
-              owner: widget.isOwner(record),
+              canDelete: widget.actionFor(record) == PhotoAction.delete,
               onDetails: _details,
               onDelete: _delete,
             ),
@@ -608,13 +613,13 @@ class _TopBar extends StatelessWidget {
 
 class _BottomBar extends StatelessWidget {
   final Widget? strip;
-  final bool owner;
+  final bool canDelete;
   final VoidCallback onDetails;
   final VoidCallback onDelete;
 
   const _BottomBar({
     required this.strip,
-    required this.owner,
+    required this.canDelete,
     required this.onDetails,
     required this.onDelete,
   });
@@ -636,7 +641,7 @@ class _BottomBar extends StatelessWidget {
                 icon: Icons.info_outline_rounded,
                 onTap: onDetails,
               ),
-              if (owner) ...[
+              if (canDelete) ...[
                 const SizedBox(width: 18),
                 PeekRoundButton(
                   key: const Key('photo-peek-delete'),

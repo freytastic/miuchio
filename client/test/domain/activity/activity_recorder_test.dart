@@ -256,7 +256,8 @@ void main() {
       record: (_) async => fail('separate record must not be used'),
       readSnapshot: () async => sink.snapshot,
       writeSnapshot: (_) async => fail('separate write must not be used'),
-      commit: (events, snapshot, {settleAlbums = const []}) async {
+      commit: (events, snapshot,
+          {settleAlbums = const [], drop = const []}) async {
         commits.add((events, snapshot));
         sink.snapshot = snapshot;
       },
@@ -325,7 +326,8 @@ void main() {
       readSnapshot: () async => sink.snapshot,
       writeSnapshot: (_) async => fail('separate write must not be used'),
       settleRotation: (_) async => fail('settle must ride in the commit'),
-      commit: (events, snapshot, {settleAlbums = const []}) async {
+      commit: (events, snapshot,
+          {settleAlbums = const [], drop = const []}) async {
         settledInCommit.add(settleAlbums);
         sink.snapshot = snapshot;
       },

@@ -34,6 +34,9 @@ abstract final class AlbumCopy {
       ? 'The other photo belongs to someone else and will stay.'
       : 'The other $n photos aren’t yours and will stay.';
 
+  static const deletePhotosOthers =
+      'They’ll be told if they’re still in the album.';
+
   static String deletingPhotos(int n) =>
       n == 1 ? deletingPhoto : 'Deleting $n photos for everyone';
 

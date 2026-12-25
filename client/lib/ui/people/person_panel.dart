@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:miuchio/data/models/album_model.dart';
-import 'package:miuchio/domain/safety/reporter.dart';
 import 'package:miuchio/e2ee/identity_trust.dart';
 import 'package:miuchio/ui/album/album_copy.dart';
 import 'package:miuchio/ui/album/album_panels.dart';
@@ -19,19 +18,11 @@ enum PersonPick {
   block,
   blockAndRemove,
   blockAndLeave,
-  report,
 }
 
-class PersonChoice {
-  final PersonPick pick;
-  final ReportDraft? report;
-
-  const PersonChoice(this.pick, {this.report});
-}
-
-// One panel per person that steps into make owner, remove, block and report
+// One panel per person that steps into make owner, remove and block
 // Null when closed
-Future<PersonChoice?> showPersonPanel(
+Future<PersonPick?> showPersonPanel(
   BuildContext context, {
   required AlbumModel album,
   required String albumTitle,
@@ -45,7 +36,7 @@ Future<PersonChoice?> showPersonPanel(
   required List<Widget> photos,
   required int photoCount,
 }) =>
-    showPanel<PersonChoice>(
+    showPanel<PersonPick>(
       context,
       (_) => _PersonPanel(
         album: album,
@@ -62,7 +53,7 @@ Future<PersonChoice?> showPersonPanel(
       ),
     );
 
-enum _Step { menu, owner, remove, block, report }
+enum _Step { menu, owner, remove, block }
 
 const _height = Cubic(0.22, 0.88, 0.32, 1);
 
@@ -100,23 +91,13 @@ class _PersonPanel extends StatefulWidget {
 class _PersonPanelState extends State<_PersonPanel> {
   _Step _step = _Step.menu;
   bool _also = false;
-  ReportReason? _reason;
-  bool _writing = false;
-  final TextEditingController _note = TextEditingController();
-
-  @override
-  void dispose() {
-    _note.dispose();
-    super.dispose();
-  }
 
   void _go(_Step s) => setState(() {
         _step = s;
         if (s == _Step.menu) _also = false;
       });
 
-  void _pick(PersonPick p, {ReportDraft? report}) =>
-      Navigator.of(context).pop(PersonChoice(p, report: report));
+  void _pick(PersonPick p) => Navigator.of(context).pop(p);
 
   @override
   Widget build(BuildContext context) {
@@ -138,7 +119,6 @@ class _PersonPanelState extends State<_PersonPanel> {
               _Step.menu => _menu(),
               _Step.owner || _Step.remove => _change(narrow),
               _Step.block => _block(narrow),
-              _Step.report => _report(),
             },
           ),
         ),
@@ -250,36 +230,13 @@ class _PersonPanelState extends State<_PersonPanel> {
             padding: const EdgeInsets.only(top: 11),
             decoration: const BoxDecoration(
                 border: Border(top: BorderSide(color: Warm.axLine))),
-            child: Stack(children: [
-              Row(children: [
-                Expanded(
-                  child: _Quiet(
-                    icon: Icons.flag_outlined,
-                    label: SafetyCopy.report,
-                    color: const Color(0xFF65574E),
-                    onTap: () => _go(_Step.report),
-                  ),
-                ),
-                Expanded(
-                  child: _Quiet(
-                    key: const Key('person-block'),
-                    icon: Icons.block_outlined,
-                    label: SafetyCopy.block,
-                    color: Warm.axDanger,
-                    onTap: () => _go(_Step.block),
-                  ),
-                ),
-              ]),
-              const Positioned(
-                top: 13,
-                bottom: 13,
-                left: 0,
-                right: 0,
-                child: Center(
-                    child: SizedBox(
-                        width: 1, child: ColoredBox(color: Warm.axLine))),
-              ),
-            ]),
+            child: _Quiet(
+              key: const Key('person-block'),
+              icon: Icons.block_outlined,
+              label: SafetyCopy.block,
+              color: Warm.axDanger,
+              onTap: () => _go(_Step.block),
+            ),
           ),
         ),
       ],
@@ -432,92 +389,6 @@ class _PersonPanelState extends State<_PersonPanel> {
       ],
     );
   }
-
-  Widget _report() {
-    final short = MediaQuery.sizeOf(context).height <= 700;
-    final reason = _reason;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(top: 4, bottom: 16),
-          child: Center(child: _Portrait(face: widget.face, size: 54)),
-        ),
-        _title(SafetyCopy.reportPersonTitle(widget.name)),
-        _copy(SafetyCopy.reportReviewer, top: 5, size: 13),
-        Padding(
-          padding: EdgeInsets.only(top: short ? 8 : 15, bottom: short ? 2 : 8),
-          child: Column(children: [
-            for (final r in ReportReason.values)
-              _Reason(
-                label: SafetyCopy.reason(r),
-                on: r == reason,
-                short: short,
-                onTap: () => setState(() => _reason = r),
-              ),
-          ]),
-        ),
-        if (_writing)
-          TextField(
-            controller: _note,
-            autofocus: true,
-            minLines: 2,
-            maxLines: 2,
-            maxLength: SafetyCopy.reportNoteMax,
-            cursorColor: Warm.cta,
-            style: Warm.axField.copyWith(color: Warm.ink),
-            decoration: InputDecoration(
-              counterText: '',
-              hintText: SafetyCopy.reportNote,
-              hintStyle: Warm.axField.copyWith(color: Warm.axMuted),
-              filled: true,
-              fillColor: const Color(0xFFFFFDF9),
-              isDense: true,
-              contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: const BorderSide(color: Color(0xFFD4C9BA)),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: const BorderSide(color: Warm.cta, width: 2),
-              ),
-            ),
-          )
-        else
-          Align(
-            alignment: Alignment.centerLeft,
-            child: PanelTap(
-              onTap: () => setState(() => _writing = true),
-              child: Container(
-                height: 44,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  const Icon(Icons.add_rounded,
-                      size: 17, color: Color(0xFF6B5748)),
-                  const SizedBox(width: 7),
-                  Text(SafetyCopy.addNote,
-                      style: Warm.axSmall
-                          .copyWith(color: const Color(0xFF6B5748))),
-                ]),
-              ),
-            ),
-          ),
-        _Actions(
-          narrow: MediaQuery.sizeOf(context).width <= 345,
-          top: short ? 11 : 23,
-          onCancel: () => _go(_Step.menu),
-          main: SafetyCopy.reportSend,
-          mainKey: const Key('person-report-send'),
-          onMain: reason == null
-              ? null
-              : () => _pick(PersonPick.report,
-                  report: ReportDraft(reason, note: _note.text.trim())),
-        ),
-      ],
-    );
-  }
 }
 
 // The step arrives from a little to the side at a third of its opacity
@@ -545,7 +416,6 @@ class _Slide extends StatelessWidget {
 
 class _Actions extends StatelessWidget {
   final bool narrow;
-  final double top;
   final VoidCallback onCancel;
   final String main;
   final Key mainKey;
@@ -557,7 +427,6 @@ class _Actions extends StatelessWidget {
     required this.main,
     required this.mainKey,
     required this.onMain,
-    this.top = 23,
   });
 
   @override
@@ -567,7 +436,6 @@ class _Actions extends StatelessWidget {
         main: main,
         mainKey: mainKey,
         onMain: onMain,
-        top: top,
         mainSize: narrow ? 13 : null,
       );
 }
@@ -985,59 +853,6 @@ class _Toggle extends StatelessWidget {
       ),
     );
   }
-}
-
-class _Reason extends StatelessWidget {
-  final String label;
-  final bool on;
-  final bool short;
-  final VoidCallback onTap;
-
-  const _Reason({
-    required this.label,
-    required this.on,
-    required this.short,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-        selected: on,
-        child: PanelTap(
-          onTap: onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 200),
-            constraints: BoxConstraints(minHeight: short ? 44 : 45),
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            decoration: BoxDecoration(
-              color: on ? Warm.axWash : Warm.axWash.withValues(alpha: 0),
-              borderRadius: BorderRadius.circular(13),
-            ),
-            child: Row(children: [
-              Expanded(
-                child: Text(label,
-                    textAlign: TextAlign.left, style: Warm.axReason),
-              ),
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 200),
-                width: 21,
-                height: 21,
-                decoration: BoxDecoration(
-                  color: on ? Warm.cta : Warm.cta.withValues(alpha: 0),
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                      color: on ? Warm.cta : const Color(0xFFCEC4B7),
-                      width: 1.5),
-                ),
-                child: on
-                    ? const Icon(Icons.check_rounded,
-                        size: 15, color: Colors.white)
-                    : null,
-              ),
-            ]),
-          ),
-        ),
-      );
 }
 
 // Pending invite: the letter, and who won't be able to join

@@ -18,6 +18,7 @@ class ActivitySync {
   Future<void>? _running;
   bool _again = false;
   final Set<Future<void>> _alarms = {};
+  final _changes = StreamController<void>.broadcast();
 
   ActivitySync({
     required Future<void> Function(List<AlbumModel> albums) observe,
@@ -28,6 +29,9 @@ class ActivitySync {
         _afterEach = afterEach,
         _current = current,
         _quiet = quiet;
+
+  // Fires after each comparison so an open Activity rereads the store
+  Stream<void> get changes => _changes.stream;
 
   Future<void> listed() {
     if (_stopped) return Future.value();
@@ -72,6 +76,7 @@ class ActivitySync {
     await _alarmsSettled();
     final running = _running;
     if (running != null) await running;
+    await _changes.close();
   }
 
   // One comparison at a time, each reading the snapshot the last one wrote
@@ -93,6 +98,7 @@ class ActivitySync {
         try {
           await _observe(List.unmodifiable(_current()));
           await _afterEach();
+          _changes.add(null);
         } catch (_) {
           // Activity is a record of what happened, never a reason to fail
         }

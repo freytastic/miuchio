@@ -1,31 +1,13 @@
-import 'package:miuchio/domain/safety/reporter.dart';
-
 abstract final class SafetyCopy {
-  static const report = 'Report';
-  static const reportPhotoTitle = 'Report this photo';
-  static const reportPhotoAction = 'Report photo';
-  static String reportPersonTitle(String? name) =>
-      name == null ? 'Report this person' : 'Report $name';
-  static const reportAsk = 'Why are you reporting this?';
-  static const reportNote = 'Add a note (optional)';
-  static const reportNoteMax = 500;
-  static const reportPhotoConsent =
-      'Only I see this photo and your answer. No one in the album is told.';
-  static const reportSend = 'Send report';
-  static const reportReviewer =
-      'Only the reviewer sees your report. No one in the album is notified.';
-  static const addNote = 'Add a note';
-  static const reportSent = 'Report sent';
-  static const reportFailed = "Couldn't send. Try again.";
+  static const askOwner = 'Ask owner';
+  static const askOwnerAction = 'Ask owner to remove';
+  static const askTitle = 'Ask owner to remove?';
+  static String askBody(String? owner) =>
+      '${owner ?? 'The owner'} will see your name.';
+  static const askSend = 'Ask';
+  static String asked(String? owner) => 'Asked ${owner ?? 'the owner'}';
+  static const askFailed = "Couldn't send";
   static const cancel = 'Cancel';
-
-  static String reason(ReportReason r) => switch (r) {
-        ReportReason.sexual => 'Inappropriate',
-        ReportReason.violence => 'Violent or disturbing',
-        ReportReason.harassment => 'Bullying or hateful',
-        ReportReason.childSafety => 'A child may be at risk',
-        ReportReason.other => 'Something else',
-      };
 
   static const block = 'Block';
   static String blockTitle(String? name) =>

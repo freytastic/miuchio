@@ -55,14 +55,14 @@ class AlbumFoot extends StatelessWidget {
 // Replaces the foot while photos are being picked
 class SelectFoot extends StatelessWidget {
   final int count;
-  final int mine;
+  final int deletable;
   final VoidCallback onDelete;
   final VoidCallback onDownload;
 
   const SelectFoot({
     super.key,
     required this.count,
-    required this.mine,
+    required this.deletable,
     required this.onDelete,
     required this.onDownload,
   });
@@ -88,9 +88,9 @@ class SelectFoot extends StatelessWidget {
                     Expanded(
                       child: WarmButton(
                         key: const Key('select-delete'),
-                        label: AlbumCopy.deleteSelected(count, mine),
+                        label: AlbumCopy.deleteSelected(count, deletable),
                         small: true,
-                        onTap: mine == 0 ? null : onDelete,
+                        onTap: deletable == 0 ? null : onDelete,
                       ),
                     ),
                     const SizedBox(width: 10),

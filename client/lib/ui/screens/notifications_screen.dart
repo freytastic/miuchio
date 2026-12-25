@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'package:miuchio/crypto/uuid_bytes.dart';
+import 'package:miuchio/data/api/media_api.dart';
 import 'package:miuchio/data/storage/activity_store.dart';
 import 'package:miuchio/data/storage/media_cache_manager.dart';
 import 'package:miuchio/data/storage/safety_store.dart';
@@ -13,6 +14,8 @@ import 'package:miuchio/domain/activity/activity_sync.dart';
 import 'package:miuchio/e2ee/identity_trust.dart';
 import 'package:miuchio/ui/activity/activity_copy.dart';
 import 'package:miuchio/ui/activity/activity_screen.dart';
+import 'package:miuchio/ui/album/delete_photos_panel.dart';
+import 'package:miuchio/ui/album/photo_delete.dart';
 import 'package:miuchio/ui/people/security_code.dart';
 import 'package:miuchio/ui/providers/app_state.dart';
 import 'package:miuchio/ui/widgets/encrypted_thumbnail.dart';
@@ -52,8 +55,65 @@ class NotificationsScreen extends StatelessWidget {
       names: names,
       onOpenAlbum: (albumId) => Navigator.of(context).pop(albumId),
       onCompare: (e) => _compare(context, e, names, store, trust),
+      onRemoval: (group, {required delete}) =>
+          _answer(context, group, names, delete: delete),
       onUnreadChanged: state.setUnreadNotifications,
+      changes: sync.changes,
     );
+  }
+
+  static Future<bool> _answer(
+    BuildContext context,
+    List<RemovalRequested> group,
+    ActivityNames names, {
+    required bool delete,
+  }) async {
+    final e = group.first;
+    final app = context.read<AppState>();
+    final media = context.read<MediaApi>();
+    final cache = context.read<MediaCacheManager>();
+    final activity = context.read<ActivityStore>();
+    final messenger = ScaffoldMessenger.of(context);
+    var done = false;
+    if (delete) {
+      // Asked about the owner's own photo, nobody else is told
+      final me = app.albums
+          .where((a) => a.id == e.albumId)
+          .firstOrNull
+          ?.memberToken;
+      final others = e.record.uploaderToken == me ? 0 : 1;
+      if (!await askDeletePhotos(context,
+          album: names.albumTitle(e.albumId),
+          photos: [e.record],
+          others: others)) {
+        return false;
+      }
+      done = await deletePhoto(
+          app: app,
+          media: media,
+          cache: cache,
+          albumId: e.albumId,
+          record: e.record);
+    } else {
+      final upload = e.record.uploadId;
+      try {
+        if (upload != null) {
+          await media.keepMedia(e.albumId, e.mediaId, upload);
+          done = true;
+        }
+      } catch (_) {}
+    }
+    if (!done) {
+      messenger.showSnackBar(
+          const SnackBar(content: Text(ActivityCopy.answerFailed)));
+      app.refreshSummarySoon();
+      return false;
+    }
+    for (final r in group) {
+      await activity.remove(r.id);
+    }
+    app.refreshSummarySoon();
+    return true;
   }
 
   // Compare the alarm key, never a later roster key

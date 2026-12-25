@@ -275,11 +275,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       _otpCtrl.clear();
       setState(() => _busy = false);
       _showError('This account is still being deleted. Try again later.');
-    } on AccountSuspendedException {
-      if (!mounted) return;
-      _otpCtrl.clear();
-      setState(() => _busy = false);
-      _showError('This account is suspended.');
     } on TooManyAttemptsException {
       if (!mounted) return;
       _otpCtrl.clear();

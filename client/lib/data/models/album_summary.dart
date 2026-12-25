@@ -88,3 +88,69 @@ class MemberPreview {
     );
   }
 }
+
+// A member asking you, the owner, to remove a photo
+class RemovalRequest {
+  // New for every ask, so asking again after a Keep is a new request
+  final String id;
+  final String mediaId;
+  // The upload asked about, so a later one reusing mediaId is not mistaken
+  final String uploadId;
+  final String requesterToken;
+  final DateTime at;
+
+  const RemovalRequest({
+    required this.id,
+    required this.mediaId,
+    required this.uploadId,
+    required this.requesterToken,
+    required this.at,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'media_id': mediaId,
+        'upload_id': uploadId,
+        'requester_token': requesterToken,
+        'created_at': at.toIso8601String(),
+      };
+
+  static RemovalRequest? tryFromJson(Map<String, dynamic> json) {
+    final id = json['id'];
+    final media = json['media_id'];
+    final upload = json['upload_id'];
+    final requester = json['requester_token'];
+    final at = DateTime.tryParse(json['created_at'] as String? ?? '');
+    if (id is! String ||
+        media is! String ||
+        upload is! String ||
+        requester is! String ||
+        at == null) {
+      return null;
+    }
+    return RemovalRequest(
+        id: id,
+        mediaId: media,
+        uploadId: upload,
+        requesterToken: requester,
+        at: at);
+  }
+}
+
+// One of your photos the owner removed
+class OwnerRemoval {
+  final String uploadId;
+  final DateTime at;
+
+  const OwnerRemoval({required this.uploadId, required this.at});
+
+  Map<String, dynamic> toJson() =>
+      {'upload_id': uploadId, 'created_at': at.toIso8601String()};
+
+  static OwnerRemoval? tryFromJson(Map<String, dynamic> json) {
+    final upload = json['upload_id'];
+    final at = DateTime.tryParse(json['created_at'] as String? ?? '');
+    if (upload is! String || at == null) return null;
+    return OwnerRemoval(uploadId: upload, at: at);
+  }
+}

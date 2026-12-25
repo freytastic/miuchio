@@ -51,11 +51,15 @@ class ActivityStore implements ActivityFeed {
     if (!root.existsSync()) root.createSync(recursive: true);
     final db = await openDatabase(
       p.join(root.path, 'activity.db'),
-      version: 2,
+      version: 3,
       onUpgrade: (db, from, _) async {
         if (from < 2) {
           await db.execute(
               'ALTER TABLE activity ADD COLUMN dismissed INTEGER NOT NULL DEFAULT 0');
+        }
+        if (from < 3) {
+          await db.execute(
+              'ALTER TABLE activity ADD COLUMN pending INTEGER NOT NULL DEFAULT 0');
         }
       },
       onCreate: (db, _) async {
@@ -66,6 +70,7 @@ class ActivityStore implements ActivityFeed {
             at      INTEGER NOT NULL,
             seen    INTEGER NOT NULL DEFAULT 0,
             dismissed INTEGER NOT NULL DEFAULT 0,
+            pending INTEGER NOT NULL DEFAULT 0,
             payload BLOB NOT NULL
           )
         ''');
@@ -99,6 +104,7 @@ class ActivityStore implements ActivityFeed {
     List<ActivityEvent> events,
     Map<String, dynamic> snapshot, {
     List<String> settleAlbums = const [],
+    List<String> drop = const [],
   }) async {
     final sealed = await _sealSnapshot(snapshot);
     final settled = <(String, Uint8List)>[];
@@ -118,6 +124,10 @@ class ActivityStore implements ActivityFeed {
       batch.update('activity', {'payload': payload},
           where: 'row_key = ?', whereArgs: [key]);
     }
+    for (final id in drop) {
+      batch.delete('activity',
+          where: 'row_key = ?', whereArgs: [await _rowKey(id)]);
+    }
     batch.insert('snapshot', {'id': 0, 'payload': sealed},
         conflictAlgorithm: ConflictAlgorithm.replace);
     await batch.commit(noResult: true);
@@ -132,6 +142,8 @@ class ActivityStore implements ActivityFeed {
           'lane': e.lane.index,
           'at': e.at.millisecondsSinceEpoch,
           'seen': 0,
+          // Row keys are hashed, so pruning needs its own mark to spare these
+          'pending': e is RemovalRequested ? 1 : 0,
           'payload': await _seal(e),
         },
         conflictAlgorithm: ConflictAlgorithm.ignore,
@@ -178,6 +190,12 @@ class ActivityStore implements ActivityFeed {
     await batch.commit(noResult: true);
   }
 
+  // A request the owner just answered goes before the next listing says so
+  Future<void> remove(String id) async {
+    await _db.delete('activity',
+        where: 'row_key = ?', whereArgs: [await _rowKey(id)]);
+  }
+
   Future<void> replace(ActivityEvent e) async {
     await _db.update('activity', {'payload': await _seal(e)},
         where: 'row_key = ?', whereArgs: [await _rowKey(e.id)]);
@@ -204,11 +222,12 @@ class ActivityStore implements ActivityFeed {
     );
   }
 
-  // Album rows age out; security rows remain as the access record
+  // Album rows age out; security rows remain as the access record. An open
+  // removal request stays until the server drops it
   Future<void> prune({required DateTime albumRowsBefore}) async {
     await _db.delete(
       'activity',
-      where: 'lane = ? AND at < ?',
+      where: 'lane = ? AND at < ? AND pending = 0',
       whereArgs: [
         ActivityLane.albums.index,
         albumRowsBefore.millisecondsSinceEpoch,
@@ -312,6 +331,13 @@ Map<String, dynamic> _toJson(ActivityEvent e) => {
           },
         InvitedToAlbum() => {'kind': 'invited'},
         RemovedFromAlbum() => {'kind': 'removed'},
+        RemovalRequested() => {
+            'kind': 'request',
+            'requester': e.requesterToken,
+            'media': e.mediaId,
+            'record': e.record.toJson(),
+          },
+        PhotosRemovedByOwner() => {'kind': 'owner_removed', 'count': e.count},
       },
     };
 
@@ -351,6 +377,16 @@ ActivityEvent? _fromJson(Map<String, dynamic> j) {
       ),
     'invited' => InvitedToAlbum(id: id, albumId: albumId, at: at),
     'removed' => RemovedFromAlbum(id: id, albumId: albumId, at: at),
+    'request' => RemovalRequested(
+        id: id,
+        albumId: albumId,
+        at: at,
+        requesterToken: j['requester'] as String,
+        mediaId: j['media'] as String,
+        record: MediaRecord.fromJson(j['record'] as Map<String, dynamic>),
+      ),
+    'owner_removed' => PhotosRemovedByOwner(
+        id: id, albumId: albumId, at: at, count: j['count'] as int),
     _ => null,
   };
 }

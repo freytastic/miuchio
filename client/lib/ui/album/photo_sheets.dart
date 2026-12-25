@@ -1,11 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:miuchio/domain/safety/reporter.dart';
 import 'package:miuchio/e2ee/media_record.dart';
 import 'package:miuchio/ui/create/glass_sheet.dart';
 import 'package:miuchio/ui/theme/warm_tokens.dart';
 import 'package:miuchio/ui/widgets/pressable_scale.dart';
 import 'package:miuchio/ui/widgets/warm_button.dart';
-import 'package:miuchio/ui/widgets/warm_field.dart';
 
 import 'album_copy.dart';
 import 'album_stats.dart';
@@ -94,10 +92,6 @@ Future<bool> confirmSheet(
     ) ??
     false;
 
-// Null when dismissed
-Future<ReportDraft?> askPhotoReport(BuildContext context) =>
-    _paperSheet<ReportDraft>(context, (_) => const _ReportSheet());
-
 // Glass over the photo, which stays in view behind it
 Future<void> showPhotoDetails(
   BuildContext context, {
@@ -107,7 +101,7 @@ Future<void> showPhotoDetails(
   required bool mine,
   required String album,
   required String position,
-  VoidCallback? onReport,
+  VoidCallback? onAsk,
   DateTime? now,
 }) =>
     _paperSheet<void>(
@@ -119,7 +113,7 @@ Future<void> showPhotoDetails(
         mine: mine,
         album: album,
         position: position,
-        onReport: onReport,
+        onAsk: onAsk,
         now: now,
       ),
       background: Colors.transparent,
@@ -226,114 +220,6 @@ class _ConfirmSheet extends StatelessWidget {
   }
 }
 
-class _QuietButton extends StatelessWidget {
-  final String label;
-  final VoidCallback onTap;
-
-  const _QuietButton({required this.label, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) => PressableScale(
-        onTap: onTap,
-        child: SizedBox(
-          height: 46,
-          child: Center(
-            child: Text(label, style: Warm.acBtnQuiet.copyWith(fontSize: 15)),
-          ),
-        ),
-      );
-}
-
-class _ReportSheet extends StatefulWidget {
-  const _ReportSheet();
-
-  @override
-  State<_ReportSheet> createState() => _ReportSheetState();
-}
-
-class _ReportSheetState extends State<_ReportSheet> {
-  final TextEditingController _note = TextEditingController();
-  ReportReason? _reason;
-
-  @override
-  void dispose() {
-    _note.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final reason = _reason;
-    return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(24, 10, 24, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const _Grab(),
-              const SizedBox(height: 20),
-              Text(SafetyCopy.reportPhotoTitle, style: Warm.cardTitle),
-              const SizedBox(height: 4),
-              Text(SafetyCopy.reportAsk, style: Warm.note),
-              const SizedBox(height: 8),
-              for (final r in ReportReason.values)
-                PressableScale(
-                  key: Key('report-${r.code}'),
-                  onTap: () => setState(() => _reason = r),
-                  child: SizedBox(
-                    height: 46,
-                    child: Row(
-                      children: [
-                        Expanded(
-                            child: Text(SafetyCopy.reason(r),
-                                style: Warm.rowTitle)),
-                        Icon(
-                          r == reason
-                              ? Icons.radio_button_checked_rounded
-                              : Icons.radio_button_unchecked_rounded,
-                          size: 20,
-                          color: r == reason ? Warm.ink : Warm.inkFaint,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              const SizedBox(height: 12),
-              WarmField(
-                key: const Key('report-note'),
-                controller: _note,
-                label: SafetyCopy.reportNote,
-                maxLength: SafetyCopy.reportNoteMax,
-                textInputAction: TextInputAction.done,
-              ),
-              const SizedBox(height: 14),
-              Text(SafetyCopy.reportPhotoConsent, style: Warm.meta),
-              const SizedBox(height: 18),
-              WarmButton(
-                key: const Key('report-send'),
-                label: SafetyCopy.reportSend,
-                onTap: reason == null
-                    ? null
-                    : () => Navigator.of(context)
-                        .pop(ReportDraft(reason, note: _note.text)),
-              ),
-              const SizedBox(height: 6),
-              _QuietButton(
-                label: SafetyCopy.cancel,
-                onTap: () => Navigator.of(context).pop(),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _DetailsSheet extends StatelessWidget {
   final MediaRecord record;
   final Widget face;
@@ -341,7 +227,7 @@ class _DetailsSheet extends StatelessWidget {
   final bool mine;
   final String album;
   final String position;
-  final VoidCallback? onReport;
+  final VoidCallback? onAsk;
   final DateTime? now;
 
   const _DetailsSheet({
@@ -351,7 +237,7 @@ class _DetailsSheet extends StatelessWidget {
     required this.mine,
     required this.album,
     required this.position,
-    this.onReport,
+    this.onAsk,
     this.now,
   });
 
@@ -446,13 +332,13 @@ class _DetailsSheet extends StatelessWidget {
                     ),
                   ]),
                 ),
-              if (onReport != null) ...[
+              if (onAsk != null) ...[
                 const SizedBox(height: 18),
                 PressableScale(
-                  key: const Key('photo-details-report'),
+                  key: const Key('photo-details-ask'),
                   onTap: () {
                     Navigator.of(context).pop();
-                    onReport!();
+                    onAsk!();
                   },
                   child: const SizedBox(
                     height: 40,
@@ -461,7 +347,7 @@ class _DetailsSheet extends StatelessWidget {
                         Icon(Icons.flag_outlined,
                             size: 17, color: Warm.glassInkSoft),
                         SizedBox(width: 8),
-                        Text(SafetyCopy.reportPhotoAction,
+                        Text(SafetyCopy.askOwnerAction,
                             style: TextStyle(
                                 fontSize: 14, color: Warm.glassInkSoft)),
                       ],

@@ -1,4 +1,5 @@
 import 'package:miuchio/data/models/album_model.dart';
+import 'package:miuchio/data/models/album_summary.dart';
 import 'package:miuchio/e2ee/media_record.dart';
 
 import 'activity_attribution.dart';
@@ -12,7 +13,7 @@ typedef FetchMedia = Future<List<MediaRecord>?> Function(String albumId);
 typedef SelfTokenFor = String? Function(String albumId);
 typedef CommitObservation = Future<void> Function(
     List<ActivityEvent> events, Map<String, dynamic> snapshot,
-    {List<String> settleAlbums});
+    {List<String> settleAlbums, List<String> drop});
 typedef SettleRotation = Future<void> Function(String albumId);
 
 // Reconstructs changes between authoritative listings because realtime is live only
@@ -71,13 +72,31 @@ class ActivityRecorder {
         latestActivityAt: a.latestActivityAt,
         coverId: a.cover?.coverId,
         coverSetBy: a.cover?.setBy,
+        // Unknown after a restore from disk, so nothing opens or goes
+        removalRequests: a.removalRequests ??
+            previous?[a.id]?.removalRequests ??
+            const [],
+        ownerRemovals:
+            a.ownerRemovals ?? previous?[a.id]?.ownerRemovals ?? const [],
       );
     }
 
-    final events = await _attribute(
-      deriveActivity(previous: previous, current: current, now: _now()),
-      current,
-    );
+    final media = <String, Future<List<MediaRecord>?>>{};
+    final requests = diffRemovalRequests(previous: previous, current: current);
+    final requested = await _requested(requests.open, media);
+    final events = [
+      ...await _attribute(
+        deriveActivity(previous: previous, current: current, now: _now()),
+        current,
+        media,
+      ),
+      ...requested,
+    ];
+    // A request whose photo wasn't found stays out of the snapshot so the
+    // next observation tries it again
+    final unrecorded = {
+      for (final (album, r) in requests.open) removalRequestId(album, r)
+    }..removeAll(requested.map((e) => e.id));
     final settle = <String>[
       if (previous != null)
         for (final a in current.values)
@@ -85,12 +104,12 @@ class ActivityRecorder {
               previous[a.albumId]?.rotationRequired == true)
             a.albumId,
     ];
-    final snapshot = _encode(current);
+    final snapshot = _encode(current, unrecorded);
     final commit = _commit;
     if (commit != null) {
       // One transaction: a crash in between would rederive the same
       // transition under a new id, or lose a finished rotation for good
-      await commit(events, snapshot, settleAlbums: settle);
+      await commit(events, snapshot, settleAlbums: settle, drop: requests.gone);
       return;
     }
     if (events.isNotEmpty) await _record(events);
@@ -103,13 +122,27 @@ class ActivityRecorder {
     await _writeSnapshot(snapshot);
   }
 
+  // One fetch per album per observation, null when it failed
+  Future<List<MediaRecord>?> _media(
+      String albumId, Map<String, Future<List<MediaRecord>?>> cache) {
+    final fetch = _fetchMedia;
+    if (fetch == null) return Future.value(null);
+    return cache[albumId] ??= () async {
+      try {
+        return await fetch(albumId);
+      } catch (_) {
+        return null;
+      }
+    }();
+  }
+
   // Attribute fetched uploads while preserving the bundle on failure
   Future<List<ActivityEvent>> _attribute(
     List<ActivityEvent> events,
     Map<String, AlbumSnapshot> current,
+    Map<String, Future<List<MediaRecord>?>> cache,
   ) async {
-    final fetch = _fetchMedia;
-    if (fetch == null) return events;
+    if (_fetchMedia == null) return events;
 
     final out = <ActivityEvent>[];
     for (final e in events) {
@@ -117,12 +150,7 @@ class ActivityRecorder {
         out.add(e);
         continue;
       }
-      List<MediaRecord>? media;
-      try {
-        media = await fetch(e.albumId);
-      } catch (_) {
-        media = null;
-      }
+      final media = await _media(e.albumId, cache);
       final through = current[e.albumId]?.mediaGeneration ?? 0;
       out.addAll(attributeUploads(
         bundle: e,
@@ -131,6 +159,30 @@ class ActivityRecorder {
         throughSeq: through,
         selfToken:
             current[e.albumId]?.selfToken ?? _selfTokenFor?.call(e.albumId),
+      ));
+    }
+    return out;
+  }
+
+  // A request shows its photo, so one whose photo can't be found waits
+  Future<List<RemovalRequested>> _requested(
+    List<(String, RemovalRequest)> open,
+    Map<String, Future<List<MediaRecord>?>> cache,
+  ) async {
+    final out = <RemovalRequested>[];
+    for (final (albumId, r) in open) {
+      final media = await _media(albumId, cache);
+      final record = media
+          ?.where((m) => m.id == r.mediaId && m.uploadId == r.uploadId)
+          .firstOrNull;
+      if (record == null) continue;
+      out.add(RemovalRequested(
+        id: removalRequestId(albumId, r),
+        albumId: albumId,
+        at: r.at,
+        requesterToken: r.requesterToken,
+        mediaId: r.mediaId,
+        record: record,
       ));
     }
     return out;
@@ -160,12 +212,16 @@ class ActivityRecorder {
                 isUtc: true),
         coverId: v['cover'] as String?,
         coverSetBy: v['cover_by'] as String?,
+        removalRequests: _refs(v['requests'], RemovalRequest.tryFromJson),
+        ownerRemovals: _refs(v['owner_removed'], OwnerRemoval.tryFromJson),
       );
     }
     return out;
   }
 
-  Map<String, dynamic> _encode(Map<String, AlbumSnapshot> snaps) => {
+  Map<String, dynamic> _encode(
+          Map<String, AlbumSnapshot> snaps, Set<String> unrecorded) =>
+      {
         for (final s in snaps.values)
           s.albumId: {
             'media_count': s.mediaCount,
@@ -179,6 +235,22 @@ class ActivityRecorder {
               'latest_activity_at': s.latestActivityAt!.millisecondsSinceEpoch,
             if (s.coverId != null) 'cover': s.coverId,
             if (s.coverSetBy != null) 'cover_by': s.coverSetBy,
+            if (s.removalRequests.isNotEmpty)
+              'requests': [
+                for (final r in s.removalRequests)
+                if (!unrecorded.contains(removalRequestId(s.albumId, r)))
+                  r.toJson()
+            ],
+            if (s.ownerRemovals.isNotEmpty)
+              'owner_removed': [for (final r in s.ownerRemovals) r.toJson()],
           },
       };
+
+  static List<T> _refs<T>(
+          Object? raw, T? Function(Map<String, dynamic>) parse) =>
+      [
+        if (raw is List)
+          for (final e in raw)
+            if (e is Map<String, dynamic>) parse(e),
+      ].whereType<T>().toList();
 }

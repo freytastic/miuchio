@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'api_client.dart';
 
@@ -18,25 +17,10 @@ class BlockRecord {
   }
 }
 
-// The server only ever sees the sealed report and who it is about
 class SafetyApi {
   final ApiClient _api;
 
   SafetyApi(this._api);
-
-  Future<void> report(
-    String albumId, {
-    required String kind,
-    String? mediaId,
-    String? memberToken,
-    required Uint8List sealed,
-  }) =>
-      _api.post('/albums/$albumId/reports', body: {
-        'kind': kind,
-        if (mediaId != null) 'media_id': mediaId,
-        if (memberToken != null) 'member_token': memberToken,
-        'sealed': base64Encode(sealed),
-      });
 
   Future<BlockRecord> block(String albumId, String memberToken) async {
     final resp = await _api

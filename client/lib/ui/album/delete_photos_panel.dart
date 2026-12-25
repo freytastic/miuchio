@@ -11,12 +11,14 @@ import 'package:miuchio/ui/widgets/panel.dart';
 import 'album_copy.dart';
 import 'photo_sheets.dart';
 
-// Only your own photos reach here; kept counts the others left in a selection
+// Only photos you can delete reach here; kept counts the others left in a
+// selection, others the ones the owner deletes for someone else
 Future<bool> askDeletePhotos(
   BuildContext context, {
   required String album,
   required List<MediaRecord> photos,
   int kept = 0,
+  int others = 0,
   String key = 'photo-delete',
 }) async {
   if (photos.isEmpty) return false;
@@ -30,6 +32,7 @@ Future<bool> askDeletePhotos(
           album: album,
           photos: photos,
           kept: kept,
+          others: others,
           cache: cache,
           keyPrefix: key,
         ),
@@ -41,6 +44,7 @@ class _DeletePhotos extends StatelessWidget {
   final String album;
   final List<MediaRecord> photos;
   final int kept;
+  final int others;
   final MediaCacheManager? cache;
   final String keyPrefix;
 
@@ -48,6 +52,7 @@ class _DeletePhotos extends StatelessWidget {
     required this.album,
     required this.photos,
     required this.kept,
+    required this.others,
     required this.cache,
     required this.keyPrefix,
   });
@@ -74,6 +79,12 @@ class _DeletePhotos extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(top: 7),
             child: Text(AlbumCopy.deletePhotosKept(kept),
+                textAlign: TextAlign.center, style: Warm.axBody),
+          ),
+        if (others > 0)
+          Padding(
+            padding: const EdgeInsets.only(top: 7),
+            child: Text(AlbumCopy.deletePhotosOthers,
                 textAlign: TextAlign.center, style: Warm.axBody),
           ),
         PanelActions(

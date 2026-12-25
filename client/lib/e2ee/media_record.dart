@@ -27,6 +27,8 @@ class MediaRecord {
   final Uint8List? thumbSha256;
   // media_generation at confirmation, null on older rows
   final int? albumSeq;
+  // Server id of this upload, null on rows cached before it was sent
+  final String? uploadId;
 
   const MediaRecord({
     required this.id,
@@ -45,6 +47,7 @@ class MediaRecord {
     this.thumbSize,
     this.thumbSha256,
     this.albumSeq,
+    this.uploadId,
   });
 
   bool get hasThumb => thumbWrapNonce != null;
@@ -69,6 +72,7 @@ class MediaRecord {
         if (thumbSize != null) 'thumb_size': thumbSize,
         if (thumbSha256 != null) 'thumb_sha256': base64Encode(thumbSha256!),
         if (albumSeq != null) 'album_seq': albumSeq,
+        if (uploadId != null) 'upload_id': uploadId,
       };
 
   factory MediaRecord.fromJson(Map<String, dynamic> json) {
@@ -93,6 +97,7 @@ class MediaRecord {
       thumbSize: thumbSz == null ? null : (thumbSz as num).toInt(),
       thumbSha256: thumbSha == null ? null : base64Decode(thumbSha),
       albumSeq: (json['album_seq'] as num?)?.toInt(),
+      uploadId: json['upload_id'] as String?,
     );
   }
 

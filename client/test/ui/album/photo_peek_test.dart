@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:miuchio/e2ee/media_record.dart';
 import 'package:miuchio/ui/album/album_copy.dart';
+import 'package:miuchio/ui/album/peek_dock.dart';
 import 'package:miuchio/ui/album/photo_peek.dart';
 import 'package:miuchio/ui/widgets/frozen_backdrop.dart';
 
@@ -64,11 +65,11 @@ void main() {
                 context,
                 record: _shot(),
                 uploaderName: 'Ana',
-                isOwner: false,
+                action: PhotoAction.ask,
                 onDelete: () async {},
                 albumTitle: 'Picnic',
                 onOpen: (_) {},
-                onReport: () async => false,
+                onAsk: () async => false,
                 aspectRatio: 0.75,
                 previewBuilder: preview,
                 fullImageBuilder: full,
@@ -87,7 +88,7 @@ void main() {
   Future<void> pump(
     WidgetTester tester, {
     String? uploader = 'Ana',
-    bool owner = false,
+    PhotoAction action = PhotoAction.ask,
     MediaRecord? record,
     double aspectRatio = 0.75,
     PeekFullImageBuilder? fullBuilder,
@@ -98,11 +99,11 @@ void main() {
         body: PhotoPeek(
           record: record ?? _shot(),
           uploaderName: uploader,
-          isOwner: owner,
+          action: action,
           onDelete: () async => deletes++,
           albumTitle: 'Picnic',
           onOpen: (_) {},
-          onReport: () async => false,
+          onAsk: () async => false,
           aspectRatio: aspectRatio,
           previewBuilder: preview,
           fullImageBuilder: fullBuilder ?? full,
@@ -123,19 +124,22 @@ void main() {
     expect(find.text(AlbumCopy.unknownMember), findsOneWidget);
   });
 
-  testWidgets('only the uploader can delete, everyone else can report',
-      (tester) async {
-    await pump(tester, owner: false);
+  testWidgets('the tray offers delete, ask or neither', (tester) async {
+    await pump(tester);
     expect(find.byKey(const Key('photo-peek-delete')), findsNothing);
-    expect(find.byKey(const Key('photo-peek-report')), findsOneWidget);
+    expect(find.byKey(const Key('photo-peek-ask')), findsOneWidget);
 
-    await pump(tester, owner: true);
+    await pump(tester, action: PhotoAction.delete);
     expect(find.byKey(const Key('photo-peek-delete')), findsOneWidget);
-    expect(find.byKey(const Key('photo-peek-report')), findsNothing);
+    expect(find.byKey(const Key('photo-peek-ask')), findsNothing);
+
+    await pump(tester, action: PhotoAction.none);
+    expect(find.byKey(const Key('photo-peek-delete')), findsNothing);
+    expect(find.byKey(const Key('photo-peek-ask')), findsNothing);
   });
 
   testWidgets('delete asks on a sheet and reports it once', (tester) async {
-    await pump(tester, owner: true);
+    await pump(tester, action: PhotoAction.delete);
 
     await tester.tap(find.byKey(const Key('photo-peek-delete')));
     await tester.pumpAndSettle();

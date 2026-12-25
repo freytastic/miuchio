@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:miuchio/data/api/media_api.dart';
 import 'package:miuchio/data/api/safety_api.dart';
 import 'package:miuchio/data/storage/safety_store.dart';
-import 'package:miuchio/domain/safety/reporter.dart';
 import 'package:miuchio/e2ee/media_record.dart';
 
 import 'photo_sheets.dart';
@@ -10,34 +10,34 @@ import 'safety_copy.dart';
 
 typedef Say = void Function(String message);
 
-// True when a report went out
-Future<bool> reportPhoto(BuildContext context, MediaRecord record,
-    {required Say say}) async {
-  final reporter = context.read<Reporter>();
-  final draft = await askPhotoReport(context);
-  if (draft == null) return false;
-  return _send(() => reporter.photo(record, draft), say);
-}
-
-Future<void> reportPerson(
-  BuildContext context, {
-  required String albumId,
-  required String memberToken,
-  required ReportDraft draft,
+// True once the owner was asked
+Future<bool> askRemoval(
+  BuildContext context,
+  MediaRecord record, {
+  required String ownerToken,
+  required String? owner,
   required Say say,
-}) =>
-    _send(() => context.read<Reporter>().person(albumId, memberToken, draft),
-        say);
-
-Future<bool> _send(Future<void> Function() send, Say say) async {
+}) async {
+  final media = context.read<MediaApi>();
+  final ok = await confirmSheet(
+    context,
+    key: 'ask-removal',
+    title: SafetyCopy.askTitle,
+    body: SafetyCopy.askBody(owner),
+    confirm: SafetyCopy.askSend,
+    cancel: SafetyCopy.cancel,
+  );
+  final upload = record.uploadId;
+  if (!ok) return false;
   try {
-    await send();
-    say(SafetyCopy.reportSent);
-    return true;
+    if (upload == null) throw StateError('photo listed before upload ids');
+    await media.requestRemoval(record.albumId, record.id, ownerToken, upload);
   } catch (_) {
-    say(SafetyCopy.reportFailed);
+    say(SafetyCopy.askFailed);
     return false;
   }
+  say(SafetyCopy.asked(owner));
+  return true;
 }
 
 // True once blocked. Says only a failure, the caller names what it did

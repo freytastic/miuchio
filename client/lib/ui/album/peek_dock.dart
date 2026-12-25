@@ -5,23 +5,27 @@ import 'package:miuchio/ui/widgets/pressable_scale.dart';
 import 'album_copy.dart';
 import 'safety_copy.dart';
 
+// What you can do with a photo: your own or any as the owner you can delete,
+// otherwise you can ask the owner, their own photos included
+enum PhotoAction { delete, ask, none }
+
 // The peek's glass tray: one flat card, no clip, blur or shadow, so it costs
 // what the old dock did on the fill-bound phones
 
 class PeekDock extends StatelessWidget {
-  final bool owner;
+  final PhotoAction action;
   final VoidCallback onOpen;
   final VoidCallback onDetails;
   final VoidCallback onDelete;
-  final VoidCallback onReport;
+  final VoidCallback onAsk;
 
   const PeekDock({
     super.key,
-    required this.owner,
+    required this.action,
     required this.onOpen,
     required this.onDetails,
     required this.onDelete,
-    required this.onReport,
+    required this.onAsk,
   });
 
   @override
@@ -48,22 +52,25 @@ class PeekDock extends StatelessWidget {
             icon: Icons.info_outline_rounded,
             onTap: onDetails,
           ),
-          const _TrayDivider(),
-          if (owner)
+          if (action == PhotoAction.delete) ...[
+            const _TrayDivider(),
             _TrayAction(
               key: const Key('photo-peek-delete'),
               label: AlbumCopy.delete,
               icon: Icons.delete_outline_rounded,
               color: Warm.warnGlassSoft,
               onTap: onDelete,
-            )
-          else
-            _TrayAction(
-              key: const Key('photo-peek-report'),
-              label: SafetyCopy.report,
-              icon: Icons.flag_outlined,
-              onTap: onReport,
             ),
+          ],
+          if (action == PhotoAction.ask) ...[
+            const _TrayDivider(),
+            _TrayAction(
+              key: const Key('photo-peek-ask'),
+              label: SafetyCopy.askOwner,
+              icon: Icons.flag_outlined,
+              onTap: onAsk,
+            ),
+          ],
         ],
       ),
     );

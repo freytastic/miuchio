@@ -40,7 +40,8 @@ class _StubMediaApi extends MediaApi {
   Future<List<MediaRecord>> listMedia(String _) async => items;
 
   @override
-  Future<void> deleteMedia(String albumId, String mediaId) async =>
+  Future<void> deleteMedia(String albumId, String mediaId,
+          {String? upload}) async =>
       deleted.add(mediaId);
 
   @override
@@ -122,7 +123,8 @@ void main() {
 
   Finder tile(int i) => find.byType(EncryptedThumbnail).at(i);
 
-  testWidgets('select mode deletes only your own photos', (tester) async {
+  testWidgets("a member's select mode deletes only their own photos",
+      (tester) async {
     final api = _StubMediaApi(
         [_rec('a', 'me'), _rec('b', 'them'), _rec('c', 'me')]);
     await tester.pumpWidget(wrap(api));
@@ -140,7 +142,7 @@ void main() {
     await tester.tap(find.byKey(const Key('select-delete')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
-    expect(find.textContaining("The other one isn't yours"), findsOneWidget);
+    expect(find.text(AlbumCopy.deletePhotosKept(1)), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('select-delete-confirm')));
     await tester.pump();

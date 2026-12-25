@@ -30,6 +30,7 @@ import 'package:miuchio/ui/album/album_rename.dart';
 import 'package:miuchio/ui/album/album_settings_screen.dart';
 import 'package:miuchio/ui/album/album_stats.dart';
 import 'package:miuchio/ui/album/member_avatars.dart';
+import 'package:miuchio/ui/album/peek_dock.dart';
 import 'package:miuchio/ui/album/photo_delete.dart';
 import 'package:miuchio/ui/album/photo_peek.dart';
 import 'package:miuchio/ui/album/photo_select.dart';
@@ -416,7 +417,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
     final me = widget.album.memberToken;
     final theirs = _visible.where((r) => r.uploaderToken == m.memberToken);
     final cache = context.read<MediaCacheManager>();
-    PersonChoice? choice;
+    PersonPick? choice;
     // The code opens over the person and closes back to them
     while (true) {
       choice = await showPersonPanel(
@@ -438,7 +439,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
         ],
         photoCount: theirs.length,
       );
-      if (choice?.pick != PersonPick.security || !mounted) break;
+      if (choice != PersonPick.security || !mounted) break;
       await _openSafetyNumber(m);
       if (!mounted) return;
     }
@@ -453,18 +454,12 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
           say: say,
         );
 
-    switch (choice.pick) {
+    switch (choice) {
       case PersonPick.photos:
         Navigator.of(context).popUntil((r) => r == album);
         setState(() => _filterToken = m.memberToken);
       case PersonPick.security:
         break;
-      case PersonPick.report:
-        await reportPerson(context,
-            albumId: widget.album.id,
-            memberToken: m.memberToken,
-            draft: choice.report!,
-            say: say);
       case PersonPick.block:
         if (await blockThem()) say(SafetyCopy.blocked(name));
       case PersonPick.blockAndRemove:
@@ -583,11 +578,12 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
       record: record,
       uploaderName: resolved,
       uploaderFace: _face(record.uploaderToken, resolved, 20),
-      isOwner: record.uploaderToken == widget.album.memberToken,
+      action: _actionFor(record),
+      mine: _isMine(record),
       onDelete: () => _deleteMedia(record),
       albumTitle: _title,
       onOpen: (details) => _openViewer(record, details: details),
-      onReport: () => _reportFromViewer(record),
+      onAsk: () => _askRemoval(record),
       aspectRatio: preview.aspectRatio,
       previewBuilder: (_) => Image.memory(
         preview.bytes,
@@ -643,24 +639,37 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
         cache: context.read<MediaCacheManager>(),
         nameOf: _uploaderName,
         faceOf: (token, size) => _face(token, _uploaderName(token), size),
-        isOwner: (r) => r.uploaderToken == widget.album.memberToken,
+        isMine: _isMine,
+        actionFor: _actionFor,
         onDelete: _deleteFromViewer,
-        onReport: _reportFromViewer,
+        onAsk: _askRemoval,
       ),
     ));
   }
 
   Future<bool> _deleteFromViewer(MediaRecord record) => _deletePhoto(record);
 
-  Future<bool> _reportFromViewer(MediaRecord record) {
+  Future<bool> _askRemoval(MediaRecord record) async {
     final messenger = ScaffoldMessenger.of(context);
-    return reportPhoto(context, record,
+    final owner = _owner;
+    if (owner == null) return false;
+    return askRemoval(context, record,
+        ownerToken: owner.memberToken,
+        owner: _uploaderName(owner.memberToken),
         say: (text) => messenger.showSnackBar(_note(text)));
   }
 
   bool _isMine(MediaRecord r) {
     final me = widget.album.memberToken;
     return me != null && r.uploaderToken == me;
+  }
+
+  bool _canDelete(MediaRecord r) => _isMine(r) || _isOwner;
+
+  // Nothing to ask before the roster names the owner
+  PhotoAction _actionFor(MediaRecord r) {
+    if (_canDelete(r)) return PhotoAction.delete;
+    return _owner == null ? PhotoAction.none : PhotoAction.ask;
   }
 
   List<MediaRecord> get _shown => _filterToken == null
@@ -673,21 +682,22 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
       for (final r in shown)
         if (_selection.contains(r.id)) r
     ];
-    return (picked, picked.where(_isMine).toList());
+    return (picked, picked.where(_canDelete).toList());
   }
 
   void _startSelect() {
     if (_shown.isNotEmpty) _selection.start();
   }
 
-  // Others' photos in the selection are skipped, never sent to the server
-  Future<void> _deleteSelected(List<MediaRecord> mine, int count) async {
+  // Photos you can't delete are skipped, never sent to the server
+  Future<void> _deleteSelected(List<MediaRecord> deletable, int count) async {
     final ok = await askDeletePhotos(
       context,
       key: 'select-delete',
       album: _title,
-      photos: mine,
-      kept: count - mine.length,
+      photos: deletable,
+      kept: count - deletable.length,
+      others: deletable.where((r) => !_isMine(r)).length,
     );
     if (!ok || !mounted) return;
     _selection.end();
@@ -697,29 +707,29 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
     try {
       cache = context.read<MediaCacheManager>();
     } catch (_) {}
-    for (final r in mine) {
+    for (final r in deletable) {
       app.hideMedia(widget.album.id, r.id);
     }
     messenger.showSnackBar(
-        _note(AlbumCopy.deletingPhotos(mine.length), brief: true));
+        _note(AlbumCopy.deletingPhotos(deletable.length), brief: true));
     // A few requests at a time, so a large selection doesn't flood the server
     var next = 0;
     var failed = 0;
     Future<void> worker() async {
-      while (next < mine.length) {
+      while (next < deletable.length) {
         final done = await deletePhoto(
           app: app,
           media: _media,
           cache: cache,
           albumId: widget.album.id,
-          record: mine[next++],
+          record: deletable[next++],
         );
         if (!done) failed++;
       }
     }
 
     await Future.wait(
-        [for (var i = 0; i < 4 && i < mine.length; i++) worker()]);
+        [for (var i = 0; i < 4 && i < deletable.length; i++) worker()]);
     if (failed > 0) {
       messenger.showSnackBar(_note(AlbumCopy.deleteManyFailed(failed)));
     }
@@ -1510,11 +1520,11 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
                       onDismiss: _dismissBatch),
                 );
               }
-              final (picked, mine) = _picked(shown);
+              final (picked, deletable) = _picked(shown);
               return SelectFoot(
                 count: picked.length,
-                mine: mine.length,
-                onDelete: () => _deleteSelected(mine, picked.length),
+                deletable: deletable.length,
+                onDelete: () => _deleteSelected(deletable, picked.length),
                 onDownload: _notYet,
               );
             },
@@ -1528,12 +1538,12 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
           ListenableBuilder(
             listenable: _selection,
             builder: (context, _) {
-              final (picked, mine) = _picked(shown);
+              final (picked, deletable) = _picked(shown);
               final all = shown.isNotEmpty && picked.length == shown.length;
               return SelectTopBar(
                 visible: _selection.active,
                 count: picked.length,
-                mine: mine.length,
+                deletable: deletable.length,
                 allSelected: all,
                 onClose: _selection.end,
                 onSelectAll: () => _selection

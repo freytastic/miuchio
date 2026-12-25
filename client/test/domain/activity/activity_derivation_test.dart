@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:miuchio/data/models/album_summary.dart';
 import 'package:miuchio/domain/activity/activity_event.dart';
 import 'package:miuchio/domain/activity/activity_derivation.dart';
 
@@ -16,6 +17,8 @@ void main() {
     DateTime? last,
     String? cover,
     String? coverBy,
+    List<RemovalRequest> requests = const [],
+    List<OwnerRemoval> removed = const [],
   }) =>
       AlbumSnapshot(
         albumId: id,
@@ -28,6 +31,8 @@ void main() {
         latestActivityAt: last,
         coverId: cover,
         coverSetBy: coverBy,
+        removalRequests: requests,
+        ownerRemovals: removed,
       );
 
   Map<String, AlbumSnapshot> byId(List<AlbumSnapshot> xs) => {
@@ -341,6 +346,51 @@ void main() {
 
     test('an album made here is not a change of owner', () {
       expect(derive([], [snap('a', role: 'admin', generation: 0)]), isEmpty);
+    });
+  });
+
+  group('removal', () {
+    final ask = RemovalRequest(
+        id: 'r1', mediaId: 'p1', uploadId: 'u1', requesterToken: 'ana', at: now);
+
+    test('open requests are offered until recorded and named once they go', () {
+      final open = byId([snap('a', role: 'admin', requests: [ask])]);
+      final first = diffRemovalRequests(previous: null, current: open);
+      expect(first.open, hasLength(1));
+      expect(first.gone, isEmpty);
+      expect(diffRemovalRequests(previous: open, current: open).open, isEmpty);
+
+      final answered = diffRemovalRequests(
+          previous: open, current: byId([snap('a', role: 'admin')]));
+      expect(answered.open, isEmpty);
+      expect(answered.gone, [removalRequestId('a', ask)]);
+    });
+
+    // Kept, then asked again before the owner's phone saw the first one go
+    test('asking again after a Keep is a new request', () {
+      final again = RemovalRequest(
+          id: 'r2', mediaId: 'p1', uploadId: 'u1', requesterToken: 'ana', at: now);
+      final diff = diffRemovalRequests(
+          previous: byId([snap('a', role: 'admin', requests: [ask])]),
+          current: byId([snap('a', role: 'admin', requests: [again])]));
+      expect(diff.open.single.$2.id, 'r2');
+      expect(diff.gone, [removalRequestId('a', ask)]);
+    });
+
+    test('photos the owner removed are news once', () {
+      final one = [OwnerRemoval(uploadId: 'u1', at: now)];
+      final two = [...one, OwnerRemoval(uploadId: 'u2', at: now)];
+
+      final first = derive([snap('a')], [snap('a', removed: one)]);
+      expect(first.single,
+          isA<PhotosRemovedByOwner>().having((e) => e.count, 'count', 1));
+      expect(derive([snap('a', removed: one)], [snap('a', removed: one)]),
+          isEmpty);
+      expect(derive([snap('a', removed: one)], [snap('a', removed: two)]).single,
+          isA<PhotosRemovedByOwner>().having((e) => e.count, 'count', 1));
+      // A restored phone has no baseline yet but must still be told
+      expect(derive(null, [snap('a', removed: one)]).single,
+          isA<PhotosRemovedByOwner>());
     });
   });
 }
