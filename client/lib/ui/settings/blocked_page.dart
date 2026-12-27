@@ -4,6 +4,7 @@ import 'package:miuchio/data/api/safety_api.dart';
 import 'package:miuchio/data/storage/safety_store.dart';
 import 'package:miuchio/ui/album/photo_sheets.dart';
 import 'package:miuchio/ui/album/safety_copy.dart';
+import 'package:miuchio/ui/providers/app_state.dart';
 import 'package:miuchio/ui/theme/warm_tokens.dart';
 import 'package:miuchio/ui/widgets/panel.dart';
 import 'package:provider/provider.dart';
@@ -27,15 +28,18 @@ class _BlockedPageState extends State<BlockedPage> {
   @override
   void initState() {
     super.initState();
+    _blocks =
+        context.read<SafetyApi>().heldBlocks(context.read<AppState>().userId);
     _load();
   }
 
   Future<void> _load() async {
+    final user = context.read<AppState>().userId;
     try {
-      final blocks = await context.read<SafetyApi>().blocks();
+      final blocks = await context.read<SafetyApi>().blocks(user);
       if (mounted) setState(() => _blocks = blocks);
     } catch (_) {
-      if (mounted) setState(() => _failed = true);
+      if (mounted) setState(() => _failed = _blocks == null);
     }
   }
 

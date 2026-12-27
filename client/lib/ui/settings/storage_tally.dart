@@ -1,4 +1,5 @@
 import 'package:miuchio/data/api/user_api.dart';
+import 'package:miuchio/data/last_answer.dart';
 import 'package:miuchio/data/models/album_model.dart';
 import 'package:miuchio/data/storage/media_catalog.dart';
 
@@ -14,10 +15,8 @@ class StorageTally {
   static final instance = StorageTally._();
   static const _stale = Duration(minutes: 10);
 
+  final _account = LastAnswer<AccountUse>();
   String? _user;
-  AccountUse? _account;
-  DateTime? _fetchedAt;
-  int? _knownAtFetch;
   final Map<String, ({int count, int photos, int bytes, DateTime at})> _albums =
       {};
 
@@ -25,16 +24,10 @@ class StorageTally {
   void _own(String? user) {
     if (user == _user) return;
     _user = user;
-    _account = null;
-    _fetchedAt = null;
-    _knownAtFetch = null;
     _albums.clear();
   }
 
-  AccountUse? cachedAccount(String? user) {
-    _own(user);
-    return _account;
-  }
+  AccountUse? cachedAccount(String? user) => _account.peek(user);
 
   List<AlbumUse> cachedSplit(String? user, List<AlbumModel> albums) {
     _own(user);
@@ -77,22 +70,15 @@ class StorageTally {
 
   // A failed fetch keeps showing the last known answer
   Future<AccountUse?> account(String? user, int known, UserService api) async {
-    _own(user);
-    final at = _fetchedAt;
-    if (_account != null &&
-        at != null &&
-        DateTime.now().difference(at) < _stale &&
-        known == _knownAtFetch) {
-      return _account;
+    try {
+      return await _account.ask(user, known, () async {
+        final fresh = await api.getStorage();
+        if (fresh == null) throw StateError('storage unavailable');
+        return fresh;
+      });
+    } catch (_) {
+      return _account.peek(user);
     }
-    final fresh = await api.getStorage();
-    if (user != _user) return null;
-    if (fresh != null) {
-      _account = fresh;
-      _fetchedAt = DateTime.now();
-      _knownAtFetch = known;
-    }
-    return _account;
   }
 
   List<AlbumUse> _sorted(List<AlbumUse> list) =>
