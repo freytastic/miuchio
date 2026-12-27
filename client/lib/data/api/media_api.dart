@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
+import 'package:miuchio/data/last_answer.dart';
 import 'package:miuchio/e2ee/media_record.dart';
 import 'package:miuchio/e2ee/file_pipeline.dart';
 
@@ -255,6 +256,31 @@ class MediaApi implements MediaApiInterface {
         (jsonDecode(resp.body) as List<dynamic>).cast<Map<String, dynamic>>();
     return raw.map(MediaRecord.fromJson).toList();
   }
+
+  // Oldest use first, a listing can hold thousands of records
+  static const _heldListings = 3;
+  final Map<String, LastAnswer<List<MediaRecord>>> _listings = {};
+
+  // An open album always asks, and Activity can then reuse the answer
+  Future<List<MediaRecord>> refreshListing(
+      String? user, String albumId, Object stamp) {
+    _listings[albumId]?.expire();
+    return listing(user, albumId, stamp);
+  }
+
+  Future<List<MediaRecord>> listing(
+      String? user, String albumId, Object stamp) {
+    final last = _listings.remove(albumId) ?? LastAnswer();
+    _listings[albumId] = last;
+    if (_listings.length > _heldListings) {
+      _listings.remove(_listings.keys.first);
+    }
+    return last.ask(user, stamp, () => listMedia(albumId));
+  }
+
+  void forgetAlbum(String albumId) => _listings.remove(albumId);
+
+  void clearListings() => _listings.clear();
 
   // The server refuses pending rows and 404s a thumb request for a row without one
   @override

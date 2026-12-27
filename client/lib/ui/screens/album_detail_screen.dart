@@ -56,6 +56,7 @@ import 'package:miuchio/ui/shelf/shelf_data.dart';
 import 'package:miuchio/ui/screens/photo_viewer_screen.dart';
 import 'package:miuchio/ui/people/people_screen.dart';
 import 'package:miuchio/ui/people/person_panel.dart';
+import 'package:miuchio/ui/people/roster_tally.dart';
 import 'package:miuchio/ui/people/security_code.dart';
 import 'package:miuchio/ui/theme/warm_tokens.dart';
 import 'package:miuchio/ui/widgets/member_face.dart';
@@ -733,7 +734,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
     if (failed > 0) {
       messenger.showSnackBar(_note(AlbumCopy.deleteManyFailed(failed)));
     }
-    if (mounted) unawaited(_loadMedia());
+    _onPhotosRemoved();
   }
 
   Future<void> _deleteMedia(MediaRecord record) async {
@@ -761,8 +762,17 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
       messenger.showSnackBar(_note(AlbumCopy.deleteFailed));
       return false;
     }
-    if (mounted) unawaited(_loadMedia());
+    _onPhotosRemoved();
     return true;
+  }
+
+  // Already hidden by now, and our own delete is announced back to us as well,
+  // so both share one listing
+  Timer? _removals;
+  void _onPhotosRemoved() {
+    if (!mounted) return;
+    _removals?.cancel();
+    _removals = Timer(const Duration(seconds: 1), _loadMedia);
   }
 
   // Hidden deletes stay in _items, so a refused one returns in album order
@@ -804,6 +814,10 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
     if (!identical(_appState, next)) {
       _appState?.removeListener(_onAppStateChange);
       _appState = next;
+      // Opening lists everything, so only what happens from here is news
+      _lastSeenMediaAddedId = next.lastMediaAddedMediaId;
+      _lastSeenMediaRemovedTick = next.mediaRemovedTick;
+      _lastSeenMemberTick = next.memberChangeTick;
       _appState!.addListener(_onAppStateChange);
     }
     final queue = context.read<UploadQueueModel>();
@@ -850,7 +864,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
     if (s.lastMediaRemovedAlbumId == widget.album.id &&
         s.mediaRemovedTick != _lastSeenMediaRemovedTick) {
       _lastSeenMediaRemovedTick = s.mediaRemovedTick;
-      _loadMedia();
+      _onPhotosRemoved();
     }
 
     if (s.lastMemberChangedAlbumId == widget.album.id &&
@@ -863,9 +877,29 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
       final mid = s.lastMediaAddedMediaId;
       if (mid != null && mid != _lastSeenMediaAddedId) {
         _lastSeenMediaAddedId = mid;
-        _loadMedia(markSeenThrough: _currentMediaGeneration());
+        _onPhotoArrived();
       }
     }
+  }
+
+  // Someone's batch lands one photo at a time and every load lists the whole
+  // album, so the first shows at once and the rest share a load
+  static const _arrivalGap = Duration(seconds: 5);
+  Timer? _arrivals;
+  bool _moreArrived = false;
+
+  void _onPhotoArrived() {
+    if (_arrivals != null) {
+      _moreArrived = true;
+      return;
+    }
+    _loadMedia(markSeenThrough: _currentMediaGeneration());
+    _arrivals = Timer(_arrivalGap, () {
+      _arrivals = null;
+      if (!_moreArrived) return;
+      _moreArrived = false;
+      _onPhotoArrived();
+    });
   }
 
   // Ciphertext fingerprints prevent stale decrypted names after a rename
@@ -878,17 +912,21 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
     return 'Member';
   }
 
+  final LatestOnly _memberRefresh = LatestOnly();
+
   Future<void> _loadMembers() async {
+    final token = _memberRefresh.begin();
     final members = await Trace.withId(
       _openTraceId,
       () => Trace.measure<List<AlbumMember>>(
         'album.loadMembers',
-        () => widget.albumService.listMembers(widget.album.id),
+        () => RosterTally.instance.refresh(
+            context.read<AppState>(), widget.album, widget.albumService),
         fields: {'album': Trace.id(widget.album.id)},
         endFields: (result) => {'n': result.length},
       ),
     );
-    if (mounted) {
+    if (mounted && _memberRefresh.commit(token)) {
       setState(() {
         _members = members;
         // A removed member's filter has no avatar left to clear it
@@ -953,12 +991,16 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
     }
     if (peers.isEmpty) return;
 
+    // With a newer list on its way, this one may neither pin nor alarm
+    final settled = _memberRefresh.settled;
+    final check = settled ? trust.reconcile : trust.judge;
     try {
-      final states = await trust.reconcile(albumIdBytes, peers,
+      final states = await check(albumIdBytes, peers,
           myMemberToken: widget.album.memberToken);
       if (mounted && !_accessLost) setState(() => _trust = states);
       // Fresh roster pins may be what a failed rotation was missing
-      if (mounted &&
+      if (settled &&
+          mounted &&
           _appState?.rotationFor(widget.album.id)?.failure ==
               RotationFailure.identityUnconfirmed) {
         unawaited(_retryRotation());
@@ -1197,12 +1239,17 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
     final span = Trace.start('album.loadMedia',
         traceId: _openTraceId, fields: {'album': Trace.id(widget.album.id)});
     try {
+      final app = context.read<AppState>();
+      final removals = app.removalsOf(widget.album.id);
       final items = await Trace.withId(
-          _openTraceId, () => _media.listMedia(widget.album.id));
+          _openTraceId,
+          () => _media.refreshListing(app.userId, widget.album.id,
+              app.mediaStamp(widget.album.id)));
       // A failed newer request must not discard this successful listing
       final current = _feedRefresh.commit(token);
       span.end(fields: {'n': items.length, 'stale': !current});
-      if (!current) return;
+      // Writing after the album was wiped would bring its records back
+      if (!current || app.removalsOf(widget.album.id) != removals) return;
       // Reconcile only from the complete server listing. The catalog refuses
       // photos already confirmed deleted
       unawaited(_reconcileLocal(items));
@@ -1342,6 +1389,8 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
     _appState?.removeListener(_onAppStateChange);
     _uploads?.removeListener(_onUploadChange);
     _uploads?.stopObserving(widget.album.id);
+    _arrivals?.cancel();
+    _removals?.cancel();
     _scroll.dispose();
     _selection.dispose();
     super.dispose();

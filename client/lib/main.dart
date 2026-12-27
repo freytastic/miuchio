@@ -107,6 +107,7 @@ import 'package:miuchio/e2ee/member_removal.dart';
 import 'package:miuchio/e2ee/prekey_api.dart';
 import 'package:miuchio/e2ee/rotation_recovery.dart';
 import 'package:miuchio/secure_store/secure_key_store.dart';
+import 'package:miuchio/ui/people/roster_tally.dart';
 import 'package:miuchio/ui/providers/album_summary_refresher.dart';
 import 'package:miuchio/ui/providers/app_state.dart';
 import 'package:miuchio/ui/providers/upload_queue_model.dart';
@@ -366,7 +367,8 @@ void main() async {
     writeSnapshot: activityStore.writeSnapshot,
     fetchMedia: (albumId) async {
       try {
-        return await mediaApi.listMedia(albumId);
+        return await mediaApi.listing(
+            appState.userId, albumId, appState.mediaStamp(albumId));
       } catch (_) {
         return null;
       }
@@ -433,10 +435,12 @@ void main() async {
   appState.addListener(acceptOwnAlbums);
   acceptOwnAlbums();
 
-  appState.attachSummaryRefresh(() async {
-    final fresh = await albumService.getMyAlbums();
-    if (fresh != null) appState.applyListing(fresh);
-  });
+  final summaryRefresher = AlbumSummaryRefresher(
+    fetch: albumService.getMyAlbums,
+    apply: appState.applyListing,
+  );
+  appState.attachSummaryRefresh(summaryRefresher.refresh,
+      running: () => summaryRefresher.running);
 
   final expectedIkResolver = ExpectedIkResolver.responder(
     selfToken: selfTokenOf,
@@ -615,10 +619,6 @@ void main() async {
     } catch (_) {}
   });
 
-  final summaryRefresher = AlbumSummaryRefresher(
-    fetch: albumService.getMyAlbums,
-    apply: appState.applyListing,
-  );
   final pickedSources = PickedSourceStoreImpl();
   final mediaPreparer = MediaPreparerImpl(albumKeyStore, uploadOutbox,
       owner: () => appState.userId, transcode: platformImageTranscoder);
@@ -644,6 +644,7 @@ void main() async {
     uploadQueue: uploadQueue,
     uploadOutbox: uploadOutbox,
     shelfCovers: shelfCovers,
+    mediaApi: mediaApi,
     mediaCache: mediaCacheManager,
     sealedCache: mediaSealedCache,
     seenStore: seenStore,
@@ -718,6 +719,13 @@ void main() async {
       (name: 'outbox', run: uploadOutbox.clearAll),
       (name: 'activity sync', run: activitySync.stop),
       (name: 'activity', run: activityStore.clearAll),
+      (
+        name: 'listings',
+        run: () async {
+          mediaApi.clearListings();
+          RosterTally.instance.clear();
+        }
+      ),
       (name: 'names', run: nameCache.clear),
       (name: 'avatars', run: avatarCache.clearAll),
       (name: 'album covers', run: coverCache.clearAll),

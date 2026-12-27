@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:miuchio/crypto/uuid_bytes.dart';
+import 'package:miuchio/data/api/media_api.dart';
 import 'package:miuchio/data/storage/avatar_cache.dart';
 import 'package:miuchio/data/storage/cover_cache.dart';
 import 'package:miuchio/data/storage/identity_pin_store.dart';
@@ -14,6 +15,7 @@ import 'package:miuchio/data/upload/upload_outbox.dart';
 import 'package:miuchio/e2ee/album_keys.dart';
 import 'package:miuchio/e2ee/identity_trust.dart';
 import 'package:miuchio/e2ee/rotation_recovery.dart';
+import 'package:miuchio/ui/people/roster_tally.dart';
 import 'package:miuchio/ui/providers/app_state.dart';
 import 'package:miuchio/ui/providers/upload_queue_model.dart';
 import 'package:miuchio/ui/shelf/seen_store_impl.dart';
@@ -25,6 +27,7 @@ class AlbumWipe {
   final UploadQueueModel uploadQueue;
   final UploadOutboxStore uploadOutbox;
   final ShelfCoversImpl shelfCovers;
+  final MediaApi mediaApi;
   final MediaCacheManager mediaCache;
   final MediaSealedCache sealedCache;
   final SealedSeenStore seenStore;
@@ -43,6 +46,7 @@ class AlbumWipe {
     required this.uploadQueue,
     required this.uploadOutbox,
     required this.shelfCovers,
+    required this.mediaApi,
     required this.mediaCache,
     required this.sealedCache,
     required this.seenStore,
@@ -60,6 +64,7 @@ class AlbumWipe {
 
   Future<void> call(Uint8List albumId) async {
     final albumStr = uuidFromBytes(albumId);
+    appState.beginRemoval(albumStr);
     final picks = await uploadQueue.forgetAlbum(albumStr);
     await shelfCovers.forget(albumStr);
     await mediaCache.clearAlbum(albumStr);
@@ -68,6 +73,8 @@ class AlbumWipe {
     await albumKeys.deleteAlbumMKs(albumId);
     // Mark gone first so in flight resolvers cannot repopulate wiped data
     appState.removeAlbum(albumStr);
+    mediaApi.forgetAlbum(albumStr);
+    RosterTally.instance.forgetAlbum(albumStr);
     await sealedCache.dropAlbum(albumStr);
     await nameCache.clearAlbum(albumStr);
     await avatarCache.clearAlbum(albumStr);

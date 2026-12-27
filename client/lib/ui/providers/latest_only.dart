@@ -7,6 +7,9 @@ class LatestOnly {
 
   bool isCurrent(int token) => token == _issued;
 
+  // Nothing newer than the applied response is still on its way
+  bool get settled => _applied == _issued;
+
   // Accepts a response unless a newer response already applied
   bool commit(int token) {
     if (token <= _applied) return false;

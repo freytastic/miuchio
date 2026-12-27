@@ -35,4 +35,14 @@ void main() {
     expect(guard.commit(token), isTrue);
     expect(guard.commit(token), isFalse);
   });
+
+  test('it is settled only once the newest request has applied', () {
+    final first = guard.begin();
+    final second = guard.begin();
+
+    guard.commit(first);
+    expect(guard.settled, isFalse);
+    guard.commit(second);
+    expect(guard.settled, isTrue);
+  });
 }
