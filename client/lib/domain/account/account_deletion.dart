@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:miuchio/data/api/account_api.dart';
 import 'package:miuchio/data/api/api_error.dart';
+import 'package:miuchio/data/last_answer.dart';
 
 class DeletionPlan {
   final List<DeletionAlbum> albums;
@@ -125,6 +126,7 @@ class AccountDeletion {
   final DeletionMarkerStore _marker;
   final Future<void> Function() _wipe;
   final Uint8List Function(int) _random;
+  final _held = LastAnswer<DeletionPlan>();
 
   AccountDeletion({
     required AccountDeletionApi api,
@@ -137,6 +139,12 @@ class AccountDeletion {
         _random = random;
 
   Future<DeletionPlan> plan() async => DeletionPlan(await _api.preflight());
+
+  DeletionPlan? heldPlan(String? user) => _held.peek(user);
+
+  // Safe to remember, the server refuses a plan missing a shared album
+  Future<DeletionPlan> planFor(String? user, Object stamp) =>
+      _held.ask(user, stamp, plan);
 
   Future<PendingDeletion?> pending() => _marker.read();
 
@@ -206,6 +214,7 @@ class AccountDeletion {
 
   Future<DeletionResult> _giveUp(
       PendingDeletion pending, DeletionResult result) async {
+    if (result == DeletionResult.planChanged) _held.drop();
     if (await _api.abandon(pending.receipt)) return _finish(pending);
     await _marker.clear();
     return result;
