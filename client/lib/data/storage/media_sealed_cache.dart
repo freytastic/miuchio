@@ -333,12 +333,14 @@ class MediaSealedCache
 
   @override
   Future<void> reconcileAlbum(String albumId, List<MediaRecord> records) async {
+    final clears = _clears[albumId];
     final keep = {for (final r in records) r.id};
     final existing = await _db.query('media_records',
         columns: ['media_id'], where: 'album_id = ?', whereArgs: [albumId]);
 
     final now = DateTime.now().millisecondsSinceEpoch;
     await _db.transaction((txn) async {
+      if (_clears[albumId] != clears) return;
       for (var i = 0; i < records.length; i++) {
         final r = records[i];
         final json = jsonEncode(r.toJson());
@@ -626,7 +628,11 @@ class MediaSealedCache
     }
   }
 
+  // Stops a listing already being saved from outliving the clear
+  final Map<String, int> _clears = {};
+
   Future<void> clearAlbum(String albumId) async {
+    _clears[albumId] = (_clears[albumId] ?? 0) + 1;
     final rows = await _db.query('media_records',
         columns: ['media_id'], where: 'album_id = ?', whereArgs: [albumId]);
     for (final r in rows) {

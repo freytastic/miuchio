@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:miuchio/e2ee/identity_trust.dart';
 import 'package:miuchio/ui/album/member_avatars.dart';
+import 'package:miuchio/ui/providers/latest_only.dart';
 import 'package:miuchio/ui/theme/warm_tokens.dart';
 import 'package:miuchio/ui/widgets/count_filter.dart';
 import 'package:miuchio/ui/widgets/page_bar.dart';
@@ -35,6 +36,7 @@ class PeopleScreen extends StatefulWidget {
   final String title;
   final String subtitle;
   final Future<List<PersonEntry>> Function() load;
+  final Future<List<PersonEntry>?> Function()? held;
   final Future<void> Function(PersonEntry entry) onOpen;
   final Future<void> Function()? onAdd;
   // Null leaves invited rows inert
@@ -49,6 +51,7 @@ class PeopleScreen extends StatefulWidget {
     required this.title,
     required this.subtitle,
     required this.load,
+    this.held,
     required this.onOpen,
     this.onAdd,
     this.onOpenInvited,
@@ -68,6 +71,7 @@ class _PeopleScreenState extends State<PeopleScreen> {
   Set<String> _fresh = const {};
   bool _onlyVerified = false;
   final ScrollController _scroll = ScrollController();
+  final LatestOnly _loads = LatestOnly();
 
   static const _sections = [
     (TrustState.changed, 'Changed'),
@@ -84,7 +88,7 @@ class _PeopleScreenState extends State<PeopleScreen> {
   @override
   void initState() {
     super.initState();
-    _reload();
+    _start();
   }
 
   @override
@@ -93,32 +97,43 @@ class _PeopleScreenState extends State<PeopleScreen> {
     super.dispose();
   }
 
+  Future<void> _start() async {
+    try {
+      final held = await widget.held?.call();
+      if (held != null && mounted) _show(held);
+    } catch (_) {}
+    if (mounted) await _reload();
+  }
+
   Future<void> _reload() async {
+    final turn = _loads.begin();
     try {
       final people = await widget.load();
-      people.sort((a, b) {
-        if (a.invited != b.invited) return a.invited ? 1 : -1;
-        return _rank[a.trust]!.compareTo(_rank[b.trust]!);
-      });
-      final was = {
-        for (final p in _people ?? const <PersonEntry>[]) p.id: p.trust
-      };
-      if (mounted) {
-        setState(() {
-          _fresh = {
-            for (final p in people)
-              if (p.trust == TrustState.verified &&
-                  was[p.id] != null &&
-                  was[p.id] != TrustState.verified)
-                p.id,
-          };
-          _people = people;
-          _failed = false;
-        });
-      }
+      if (mounted && _loads.commit(turn)) _show(people);
     } catch (_) {
       if (mounted) setState(() => _failed = true);
     }
+  }
+
+  void _show(List<PersonEntry> people) {
+    people.sort((a, b) {
+      if (a.invited != b.invited) return a.invited ? 1 : -1;
+      return _rank[a.trust]!.compareTo(_rank[b.trust]!);
+    });
+    final was = {
+      for (final p in _people ?? const <PersonEntry>[]) p.id: p.trust
+    };
+    setState(() {
+      _fresh = {
+        for (final p in people)
+          if (p.trust == TrustState.verified &&
+              was[p.id] != null &&
+              was[p.id] != TrustState.verified)
+            p.id,
+      };
+      _people = people;
+      _failed = false;
+    });
   }
 
   Future<void> _open(PersonEntry p) async {

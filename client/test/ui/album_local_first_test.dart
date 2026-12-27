@@ -286,4 +286,101 @@ void main() {
     expect([for (final r in catalog.rows['album-1']!) r.id], ['a', 'b'],
         reason: 'a refused delete must still open offline');
   });
+
+  testWidgets('photos arriving close together share one listing',
+      (tester) async {
+    final api = _StubMediaApi(items: [_rec('m1')]);
+    final app = AppState();
+    await tester.pumpWidget(wrap(api, app: app));
+    await settle(tester);
+    final opened = api.calls;
+
+    for (var i = 2; i <= 10; i++) {
+      app.notifyMediaAdded('album-1', 'm$i');
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(api.calls, opened + 1, reason: 'the first one shows at once');
+
+    await tester.pump(const Duration(seconds: 5));
+    expect(api.calls, opened + 2);
+
+    await tester.pump(const Duration(seconds: 20));
+    expect(api.calls, opened + 2, reason: 'nothing new, nothing asked');
+  });
+
+  testWidgets('a delete and its own announcement share one listing',
+      (tester) async {
+    final api = _StubMediaApi(items: [_rec('m1')]);
+    final app = AppState();
+    await tester.pumpWidget(wrap(api, app: app));
+    await settle(tester);
+    final opened = api.calls;
+
+    for (var i = 0; i < 5; i++) {
+      app.notifyMediaRemoved('album-1');
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await tester.pump(const Duration(seconds: 2));
+    expect(api.calls, opened + 1);
+  });
+
+  test('Activity reuses the listing an open album just made', () async {
+    final api = _StubMediaApi(items: [_rec('m1')]);
+    await api.refreshListing('u', 'album-1', (3, 1));
+    await api.listing('u', 'album-1', (3, 1));
+    expect(api.calls, 1);
+
+    await api.listing('u', 'album-1', (4, 2));
+    expect(api.calls, 2);
+
+    api.forgetAlbum('album-1');
+    await api.listing('u', 'album-1', (4, 2));
+    expect(api.calls, 3);
+  });
+
+  testWidgets('a listing that lands after the album was wiped writes nothing',
+      (tester) async {
+    final gate = Completer<void>();
+    final api = _StubMediaApi(items: [_rec('m1')], gate: gate);
+    final app = AppState()..setAlbums([_album()]);
+    await tester.pumpWidget(wrap(api, app: app));
+    await settle(tester);
+
+    app.beginRemoval('album-1');
+    gate.complete();
+    await settle(tester);
+    expect(catalog.rows, isEmpty);
+  });
+
+  testWidgets('an event from before the album was opened is not news',
+      (tester) async {
+    final api = _StubMediaApi(items: [_rec('m1')]);
+    final app = AppState()
+      ..notifyMediaAdded('album-1', 'm1')
+      ..notifyMediaRemoved('album-1');
+    await tester.pumpWidget(wrap(api, app: app));
+    await settle(tester);
+    final opened = api.calls;
+
+    app.setUnreadNotifications(true);
+    await tester.pump(const Duration(seconds: 6));
+    expect(api.calls, opened);
+  });
+
+  test('only the last few albums keep their listing', () async {
+    final api = _StubMediaApi(items: [_rec('m1')]);
+    for (final id in ['a', 'b', 'c', 'd']) {
+      await api.listing('u', id, 0);
+    }
+    await api.listing('u', 'd', 0);
+    expect(api.calls, 4);
+    await api.listing('u', 'a', 0);
+    expect(api.calls, 5);
+  });
+
+  test('a deletion this phone made is not news when announced', () {
+    final app = AppState()..hideMedia('album-1', 'm1');
+    expect(app.confirmMediaDeleted('album-1', 'm1'), isTrue);
+    expect(app.confirmMediaDeleted('album-1', 'm1'), isFalse);
+  });
 }

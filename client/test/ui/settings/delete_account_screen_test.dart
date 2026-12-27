@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:miuchio/data/api/account_api.dart';
+import 'package:miuchio/data/models/album_model.dart';
 import 'package:miuchio/domain/account/account_deletion.dart';
 import 'package:miuchio/ui/providers/app_state.dart';
 import 'package:miuchio/ui/settings/delete_account_screen.dart';
@@ -13,17 +15,23 @@ class _World implements AccountDeletionApi, DeletionMarkerStore {
   final log = <String>[];
   PendingDeletion? marker;
   bool offline = false;
+  int asked = 0;
+  Completer<void>? gate;
+  List<DeletionAlbum> more = const [];
 
   @override
   Future<List<DeletionAlbum>> preflight() async {
+    asked++;
     if (offline) throw const SocketException('offline');
-    return const [
-      DeletionAlbum(
+    await gate?.future;
+    return [
+      ...more,
+      const DeletionAlbum(
           albumId: 'shared',
           activeMemberCount: 3,
           ownMediaCount: 0,
           outcome: DeletionOutcome.deleteShared),
-      DeletionAlbum(
+      const DeletionAlbum(
           albumId: 'joined',
           activeMemberCount: 2,
           ownMediaCount: 1,
@@ -49,6 +57,8 @@ class _World implements AccountDeletionApi, DeletionMarkerStore {
 
   @override
   Future<void> clear() async => marker = null;
+
+  late final AccountDeletion held = deletion();
 
   AccountDeletion deletion() => AccountDeletion(
         api: this,
@@ -119,5 +129,73 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(find.text('These will be deleted for everyone'), findsOneWidget);
+  });
+
+  testWidgets('opening it again shows the plan without asking the server',
+      (tester) async {
+    final world = _World();
+    final state = AppState();
+    Future<void> open() => tester.pumpWidget(ChangeNotifierProvider.value(
+          value: state,
+          child: MaterialApp(
+            key: UniqueKey(),
+            home: DeleteAccountScreen(deletion: world.held),
+          ),
+        ));
+
+    await open();
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    await tester.pump();
+
+    await open();
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.text('These will be deleted for everyone'), findsOneWidget);
+    await tester.pump();
+    expect(world.asked, 1);
+  });
+
+  testWidgets('an album that turns up during the hold stops the delete',
+      (tester) async {
+    final world = _World();
+    final state = AppState();
+    await world.held.planFor(null, '');
+    // The listing moved, so the remembered plan shows while a new one loads
+    state.setAlbums([
+      AlbumModel(
+          id: 'late',
+          nameCt: null,
+          createdAt: DateTime.utc(2026),
+          updatedAt: DateTime.utc(2026)),
+    ]);
+    world
+      ..gate = Completer<void>()
+      ..more = const [
+        DeletionAlbum(
+            albumId: 'late',
+            activeMemberCount: 5,
+            ownMediaCount: 0,
+            outcome: DeletionOutcome.deleteShared),
+      ];
+    await tester.pumpWidget(ChangeNotifierProvider.value(
+      value: state,
+      child: MaterialApp(home: DeleteAccountScreen(deletion: world.held)),
+    ));
+    await tester.tap(find.text('3 people'));
+    await tester.pump();
+
+    final held = await tester
+        .startGesture(tester.getCenter(find.text('Delete account').last));
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    world.gate!.complete();
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await held.up();
+    await tester.pumpAndSettle();
+
+    expect(find.text('5 people'), findsOneWidget);
+    expect(world.log, isEmpty);
   });
 }

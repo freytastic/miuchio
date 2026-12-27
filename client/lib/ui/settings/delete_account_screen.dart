@@ -34,20 +34,27 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
   @override
   void initState() {
     super.initState();
+    _plan = widget.deletion.heldPlan(context.read<AppState>().userId);
     _load();
   }
 
+  String _stamp(List<AlbumModel> albums) => ([
+        for (final a in albums) '${a.id} ${a.myRole} ${a.activeMemberCount}'
+      ]..sort()).join(',');
+
   Future<void> _load() async {
+    final state = context.read<AppState>();
     setState(() => _failed = false);
     try {
-      final plan = await widget.deletion.plan();
+      final plan = await widget.deletion
+          .planFor(state.userId, _stamp(state.albums));
       if (!mounted) return;
       setState(() {
         _plan = plan;
-        _ticked.clear();
+        _ticked.retainWhere((id) => plan.shared.any((a) => a.albumId == id));
       });
     } catch (_) {
-      if (mounted) setState(() => _failed = true);
+      if (mounted) setState(() => _failed = _plan == null);
     }
   }
 
@@ -59,7 +66,7 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
 
   Future<void> _delete() async {
     final plan = _plan;
-    if (plan == null) return;
+    if (plan == null || !_ready) return;
     final messenger = ScaffoldMessenger.of(context);
     final rootNav = Navigator.of(context, rootNavigator: true);
     setState(() => _deleting = true);
@@ -76,6 +83,7 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
       setState(() {
         _changed = true;
         _plan = null;
+        _ticked.clear();
       });
       await _load();
       return;
@@ -352,6 +360,13 @@ class _HoldToDeleteState extends State<_HoldToDelete>
           _fill.value = 0;
           widget.onDone();
         });
+
+  // A plan that changed under the finger needs a new hold
+  @override
+  void didUpdateWidget(_HoldToDelete old) {
+    super.didUpdateWidget(old);
+    if (old.enabled && !widget.enabled) _stop();
+  }
 
   @override
   void dispose() {

@@ -94,8 +94,7 @@ class _AlbumSettingsScreenState extends State<AlbumSettingsScreen>
     setState(() => _busy = true);
     try {
       await job();
-      final fresh = await widget.albumService.getMyAlbums();
-      if (fresh != null) state.applyListing(fresh);
+      await state.refreshSummaryNow();
     } catch (_) {
       messenger.showSnackBar(const SnackBar(
         content: Text(AlbumCopy.coverFailed),

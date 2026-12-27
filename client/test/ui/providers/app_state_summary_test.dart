@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:miuchio/data/models/album_model.dart';
 import 'package:miuchio/data/models/album_summary.dart';
+import 'package:miuchio/ui/providers/album_summary_refresher.dart';
 import 'package:miuchio/ui/providers/app_state.dart';
 
 PreviewMedia _preview(String id) => PreviewMedia(
@@ -220,5 +221,30 @@ void main() {
       state.setAlbums([_album(generation: 0, hasSummary: false)]);
       expect(state.albums.single.hasSummary, isFalse);
     });
+  });
+
+  test('going back joins a refresh under way, a change asks again', () async {
+    final gate = Completer<List<AlbumModel>?>();
+    var fetches = 0;
+    final refresher = AlbumSummaryRefresher(
+      fetch: () {
+        fetches++;
+        return gate.future;
+      },
+      apply: (_) {},
+    );
+    final state = AppState()
+      ..attachSummaryRefresh(refresher.refresh,
+          running: () => refresher.running);
+
+    final first = state.refreshSummaryOnReturn();
+    final second = state.refreshSummaryOnReturn();
+    gate.complete(null);
+    await Future.wait([first, second]);
+    expect(fetches, 1);
+
+    final change = state.refreshSummaryNow();
+    await Future.wait([change, state.refreshSummaryNow()]);
+    expect(fetches, 3);
   });
 }

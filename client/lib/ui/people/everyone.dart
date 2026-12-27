@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'package:miuchio/crypto/uuid_bytes.dart';
 import 'package:miuchio/data/api/album_api.dart';
 import 'package:miuchio/data/models/album_model.dart';
+import 'package:miuchio/data/models/member_model.dart';
 import 'package:miuchio/e2ee/identity.dart';
 import 'package:miuchio/e2ee/identity_trust.dart';
 import 'package:miuchio/e2ee/invite.dart';
@@ -14,6 +15,7 @@ import 'package:miuchio/ui/album/add_people_sheet.dart';
 import 'package:miuchio/ui/album/album_copy.dart';
 import 'package:miuchio/ui/album/member_avatars.dart';
 import 'package:miuchio/ui/people/people_screen.dart';
+import 'package:miuchio/ui/people/roster_tally.dart';
 import 'package:miuchio/ui/people/security_code.dart';
 import 'package:miuchio/ui/providers/app_state.dart';
 import 'package:miuchio/ui/theme/warm_tokens.dart';
@@ -46,8 +48,8 @@ class _Roster {
   // Single album view also lists invites, which have no key yet
   final bool withInvites;
 
-  final Map<String, _Person> people = {};
-  final List<AvatarMember> avatars = [];
+  Map<String, _Person> people = {};
+  List<AvatarMember> avatars = [];
 
   _Roster(
     BuildContext context, {
@@ -59,9 +61,20 @@ class _Roster {
         identity = context.read<IdentityService>(),
         svc = service ?? AlbumService();
 
-  Future<List<PersonEntry>> load() async {
-    people.clear();
-    avatars.clear();
+  Future<List<PersonEntry>?> held() async {
+    final tally = RosterTally.instance;
+    if (albums().every((a) => tally.held(state, a.id) == null)) return null;
+    return _entries((a) async => tally.held(state, a.id) ?? const []);
+  }
+
+  Future<List<PersonEntry>> load() =>
+      _entries((a) => RosterTally.instance.load(state, a, svc));
+
+  Future<List<PersonEntry>> _entries(
+      Future<List<AlbumMember>> Function(AlbumModel) membersOf) async {
+    // Swapped in at the end so rows on screen stay tappable meanwhile
+    final people = <String, _Person>{};
+    final avatars = <AvatarMember>[];
     final invites = <PersonEntry>[];
     final mine = base64.encode(await identity.currentIkPub());
     for (final a in albums()) {
@@ -70,7 +83,8 @@ class _Roster {
       final roster = <PeerIdentity>[];
       final Map<String, TrustState> states;
       try {
-        for (final m in await svc.listMembers(a.id)) {
+        final members = await membersOf(a);
+        for (final m in members) {
           if (m.revoked) continue;
           final self = m.memberToken == a.memberToken;
           final pending = m.profile.nameCt == null && !self;
@@ -98,8 +112,11 @@ class _Roster {
           roster.add(PeerIdentity(memberToken: m.memberToken, ikPub: bytes));
         }
         if (roster.isEmpty) continue;
-        states = await trust.reconcile(albumBytes, roster,
-            myMemberToken: a.memberToken);
+        final settle = RosterTally.instance.isCurrent(state, a.id, members)
+            ? trust.reconcile
+            : trust.judge;
+        states =
+            await settle(albumBytes, roster, myMemberToken: a.memberToken);
       } catch (_) {
         if (withInvites) rethrow;
         continue;
@@ -117,6 +134,8 @@ class _Roster {
         if (_worse[s]! > _worse[p.trust]!) p.trust = s;
       }
     }
+    this.people = people;
+    this.avatars = avatars;
     return [
       for (final e in people.entries)
         PersonEntry(
@@ -176,6 +195,7 @@ Future<void> openEveryone(BuildContext context, {AlbumService? service}) {
       title: 'Security codes',
       subtitle: 'Everyone you share an album with',
       load: roster.load,
+      held: roster.held,
       onOpen: (e) => roster.open(context, e),
     ),
   ));
@@ -188,12 +208,14 @@ Future<void> openAlbumPeople(BuildContext context, AlbumModel album,
   final roster = _Roster(context,
       albums: () => [album], withInvites: true, service: service);
   final title = state.albumDisplayName(album.id) ?? 'This album';
+  // No event says that an invited person finished joining
+  RosterTally.instance.expire(album.id);
 
   Future<void> add() async {
     final albumBytes = uuidToBytes(album.id);
     if (albumBytes == null) return;
     final initiator = context.read<InviteInitiator>();
-    await AddPeopleSheet.show(
+    final added = await AddPeopleSheet.show(
       context,
       albumId: album.id,
       albumTitle: title,
@@ -205,6 +227,7 @@ Future<void> openAlbumPeople(BuildContext context, AlbumModel album,
       onInvite: (miuchioId) =>
           initiator.inviteExistingUser(miuchioId: miuchioId, albumId: albumBytes),
     );
+    if (added) RosterTally.instance.expire(album.id);
   }
 
   final admin = state.isAdminOf(album.id);
@@ -213,6 +236,7 @@ Future<void> openAlbumPeople(BuildContext context, AlbumModel album,
       title: AlbumCopy.people,
       subtitle: title,
       load: roster.load,
+      held: roster.held,
       onOpen: (e) => roster.open(context, e),
       onAdd: admin ? add : null,
       note: admin ? null : 'Only the owner can add people.',

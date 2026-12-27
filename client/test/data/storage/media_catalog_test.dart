@@ -221,4 +221,11 @@ void main() {
       expect(ids(await cache.listRecordsForAlbum('album-1')), ['a']);
     });
   });
+
+  test('clearing an album stops a listing still being saved', () async {
+    final saving = cache.reconcileAlbum('album-1', [rec('a')]);
+    await cache.clearAlbum('album-1');
+    await saving;
+    expect(await cache.listRecordsForAlbum('album-1'), isEmpty);
+  });
 }

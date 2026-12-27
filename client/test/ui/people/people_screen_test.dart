@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:miuchio/e2ee/identity_trust.dart';
@@ -69,5 +71,30 @@ void main() {
     await tester.pumpAndSettle();
     expect(opened, ['bea']);
     expect(loads, 2);
+  });
+
+  testWidgets('remembered people show while the server is asked',
+      (tester) async {
+    final gate = Completer<List<PersonEntry>>();
+    await tester.pumpWidget(MaterialApp(
+      home: PeopleScreen(
+        title: 'People',
+        subtitle: 'Cabin',
+        held: () async => [_p('bea', TrustState.unverified)],
+        load: () => gate.future,
+        onOpen: (_) async {},
+      ),
+    ));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('person-bea')), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+
+    gate.complete([
+      _p('bea', TrustState.changed),
+      _p('dan', TrustState.unverified, invited: true),
+    ]);
+    await tester.pumpAndSettle();
+    expect(find.text('Security code changed'), findsOneWidget);
+    expect(find.byKey(const ValueKey('person-dan')), findsOneWidget);
   });
 }

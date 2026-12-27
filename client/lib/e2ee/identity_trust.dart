@@ -63,26 +63,46 @@ class IdentityTrust {
 
     for (final peer in roster) {
       if (peer.memberToken == myMemberToken) continue;
-      final pinned = _pins.pinnedIk(album, peer.memberToken);
-      if (pinned == null) {
+      if (_pins.pinnedIk(album, peer.memberToken) == null) {
         _pins.pin(album, peer.memberToken, peer.ikPub);
         pinnedAny = true;
-      } else if (!_eq(pinned, peer.ikPub)) {
-        out[peer.memberToken] = TrustState.changed;
-        _onChanged?.call(albumId, peer.memberToken, peer.ikPub);
-        continue;
       }
-      // Also on first sight, the same peer in a new album has a fresh token
-      // but may already be verified
-      out[peer.memberToken] =
-          _pins.isVerified(myIkPub: myIk, peerIkPub: peer.ikPub)
-              ? TrustState.verified
-              : TrustState.unverified;
+      final state = _judge(album, peer, myIk);
+      out[peer.memberToken] = state;
+      if (state == TrustState.changed) {
+        _onChanged?.call(albumId, peer.memberToken, peer.ikPub);
+      }
     }
     // Flushed now, a kill inside the debounce window would drop the baseline
     // and let a substituted key become the next first sight
     if (pinnedAny) await _pins.flush();
     return out;
+  }
+
+  // The same verdicts for a list that may be out of date, which must neither
+  // pin a key nor raise an alarm
+  Future<Map<String, TrustState>> judge(
+    Uint8List albumId,
+    List<PeerIdentity> roster, {
+    String? myMemberToken,
+  }) async {
+    final myIk = await _identity.currentIkPub();
+    final album = hexAlbumId(albumId);
+    return {
+      for (final peer in roster)
+        if (peer.memberToken != myMemberToken)
+          peer.memberToken: _judge(album, peer, myIk),
+    };
+  }
+
+  TrustState _judge(String album, PeerIdentity peer, Uint8List myIk) {
+    final pinned = _pins.pinnedIk(album, peer.memberToken);
+    if (pinned != null && !_eq(pinned, peer.ikPub)) return TrustState.changed;
+    // Also on first sight, the same peer in a new album has a fresh token
+    // but may already be verified
+    return _pins.isVerified(myIkPub: myIk, peerIkPub: peer.ikPub)
+        ? TrustState.verified
+        : TrustState.unverified;
   }
 
   Future<String> safetyNumber({

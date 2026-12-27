@@ -76,6 +76,7 @@ class AppState extends ChangeNotifier {
     _lastMediaAddedMediaId = null;
     _lastMemberChangedAlbumId = null;
     _memberChangeTick = 0;
+    _memberChanges.clear();
     _lastMediaRemovedAlbumId = null;
     _mediaRemovedTick = 0;
     _deletedAlbums.clear();
@@ -260,6 +261,19 @@ class AppState extends ChangeNotifier {
     unawaited(_resolveName(overlaid));
   }
 
+  // Every photo added moves the generation and every one removed the count
+  Object mediaStamp(String albumId) {
+    final a = _albums.where((a) => a.id == albumId).firstOrNull;
+    return (a?.mediaGeneration, a?.mediaCount);
+  }
+
+  // Moves on every removal, so a listing that began before one is refused even
+  // after coming back to the album
+  final Map<String, int> _removals = {};
+  int removalsOf(String albumId) => _removals[albumId] ?? 0;
+  void beginRemoval(String albumId) =>
+      _removals[albumId] = removalsOf(albumId) + 1;
+
   // Records the loss so an open album can exit instead of showing stale content
   String? _lastRemovedAlbumId;
   String? get lastRemovedAlbumId => _lastRemovedAlbumId;
@@ -272,6 +286,7 @@ class AppState extends ChangeNotifier {
     _keyBlocks.remove(albumIdStr);
     _rotations.remove(albumIdStr);
     _selfTokens.remove(albumIdStr);
+    beginRemoval(albumIdStr);
     _lastRemovedAlbumId = albumIdStr;
     _saveShelf();
     notifyListeners();
@@ -356,7 +371,22 @@ class AppState extends ChangeNotifier {
 
   Future<void> Function()? _summaryRefresh;
   Timer? _summaryDebounce;
-  void attachSummaryRefresh(Future<void> Function() r) => _summaryRefresh = r;
+  Future<void>? Function()? _summaryRunning;
+  void attachSummaryRefresh(Future<void> Function() r,
+      {Future<void>? Function()? running}) {
+    _summaryRefresh = r;
+    _summaryRunning = running;
+  }
+
+  // Going back to the shelf changes nothing, so a refresh under way will do
+  Future<void> refreshSummaryOnReturn() =>
+      _summaryRunning?.call() ?? refreshSummaryNow();
+
+  // Covers any refresh still waiting its turn
+  Future<void> refreshSummaryNow() async {
+    _summaryDebounce?.cancel();
+    await _summaryRefresh?.call();
+  }
 
   void refreshSummarySoon() => _scheduleSummaryRefresh();
 
@@ -384,10 +414,13 @@ class AppState extends ChangeNotifier {
   int _memberChangeTick = 0;
   String? get lastMemberChangedAlbumId => _lastMemberChangedAlbumId;
   int get memberChangeTick => _memberChangeTick;
+  final Map<String, int> _memberChanges = {};
+  int memberChangesIn(String albumId) => _memberChanges[albumId] ?? 0;
 
   void notifyMemberChanged(String albumId) {
     _lastMemberChangedAlbumId = albumId;
     _memberChangeTick++;
+    _memberChanges[albumId] = memberChangesIn(albumId) + 1;
     notifyListeners();
   }
 
@@ -437,9 +470,12 @@ class AppState extends ChangeNotifier {
     if (_pendingDeletes[albumId]?.remove(mediaId) ?? false) _hiddenChanged();
   }
 
-  void confirmMediaDeleted(String albumId, String mediaId) {
+  // False when this phone already knew
+  bool confirmMediaDeleted(String albumId, String mediaId) {
     _pendingDeletes[albumId]?.remove(mediaId);
-    if ((_confirmedDeletes[albumId] ??= {}).add(mediaId)) _hiddenChanged();
+    final added = (_confirmedDeletes[albumId] ??= {}).add(mediaId);
+    if (added) _hiddenChanged();
+    return added;
   }
 
   void _hiddenChanged() {
