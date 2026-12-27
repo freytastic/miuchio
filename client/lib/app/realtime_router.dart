@@ -131,11 +131,17 @@ class RealtimeRouter {
     final ids = payload['media_ids'];
     if (albumStr == null || ids is! List) return;
     unawaited(() async {
+      var news = false;
       for (final id in ids.whereType<String>()) {
-        appState.confirmMediaDeleted(albumStr, id);
+        if (appState.confirmMediaDeleted(albumStr, id)) news = true;
         await mediaCache.markDeleted(albumStr, id);
       }
-      appState.notifyMediaRemoved(albumStr);
+      // Our own delete already had its listing, only the count is left
+      if (news) {
+        appState.notifyMediaRemoved(albumStr);
+      } else {
+        appState.refreshSummarySoon();
+      }
     }());
   }
 

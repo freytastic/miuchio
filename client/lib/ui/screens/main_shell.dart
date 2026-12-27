@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
-import 'package:miuchio/data/api/album_api.dart';
 import 'package:miuchio/data/models/album_model.dart';
 import 'package:miuchio/ui/providers/app_state.dart';
 import 'package:miuchio/ui/album/album_gate.dart';
@@ -35,7 +34,7 @@ class MainShell extends StatelessWidget {
     HapticFeedback.mediumImpact();
     final appState = context.read<AppState>();
     await Navigator.of(context).push(_rise(const CreateAlbumScreen()));
-    await _refresh(appState);
+    await appState.refreshSummaryNow();
   }
 
   Future<void> _openAlbum(BuildContext context, AlbumModel album,
@@ -46,13 +45,7 @@ class MainShell extends StatelessWidget {
         .push(MaterialPageRoute<void>(
             builder: (_) => AlbumDetailScreen(album: album, addOnOpen: add)));
     // Refresh without delaying shelf development
-    unawaited(_refresh(appState));
-  }
-
-  // Keep stale albums when refresh fails
-  static Future<void> _refresh(AppState appState) async {
-    final fresh = await AlbumService().getMyAlbums();
-    if (fresh != null) appState.applyListing(fresh);
+    unawaited(appState.refreshSummaryOnReturn());
   }
 
   // Activity rows reuse the shelf's album navigation

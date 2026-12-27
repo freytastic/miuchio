@@ -13,6 +13,8 @@ class AlbumSummaryRefresher {
   })  : _fetch = fetch,
         _apply = apply;
 
+  Future<void>? get running => _inFlight;
+
   // Coalesces overlapping requests into one follow up
   Future<void> refresh() {
     final running = _inFlight;
