@@ -11,6 +11,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:miuchio/data/api/user_api.dart';
 import 'package:miuchio/data/native/image_transcoder.dart';
+import 'package:miuchio/data/storage/media_catalog.dart';
 import 'package:miuchio/data/storage/own_avatar_store.dart';
 import 'package:miuchio/data/storage/picked_file.dart';
 import 'package:miuchio/domain/account/account_deletion.dart';
@@ -51,7 +52,7 @@ const _revealFor = Duration(seconds: 20);
 
 class ProfileScreen extends StatefulWidget {
   // Null leaves the safety numbers row as a count only
-  final VoidCallback? onSafetyNumbers;
+  final Future<void> Function()? onSafetyNumbers;
 
   const ProfileScreen({super.key, this.onSafetyNumbers});
 
@@ -89,7 +90,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       return;
     }
     final summary = await safetyNumberSummary(
-      albums: context.read<AppState>().albums,
+      state: context.read<AppState>(),
       trust: trust,
       identity: identity,
     );
@@ -101,6 +102,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final state = context.read<AppState>();
     final tally = StorageTally.instance;
     _stored = tally.cachedAccount(state.userId)?.used;
+    // Counted first as Storage does, or the two would ask with different stamps
+    MediaCatalog? catalog;
+    try {
+      catalog = context.read<MediaCatalog>();
+    } catch (_) {}
+    if (catalog != null) {
+      await tally.split(state.userId, state.albums, catalog);
+    }
     final known = tally
         .cachedSplit(state.userId, state.albums)
         .fold<int>(0, (n, a) => n + a.bytes);
@@ -216,6 +225,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Future<void> _open(Widget page) =>
       Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
 
+  Future<void> _openCodes() async {
+    await widget.onSafetyNumbers?.call();
+    if (mounted) await _loadVerified();
+  }
+
   Future<void> _openStorage() async {
     await _open(const StoragePage());
     await _loadStored();
@@ -282,7 +296,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           lead: SettingsRow.icon(Icons.verified_user_outlined),
                           title: 'Security codes',
                           value: _verified,
-                          onTap: widget.onSafetyNumbers,
+                          onTap:
+                              widget.onSafetyNumbers == null ? null : _openCodes,
                         ),
                         SettingsRow(
                           lead: SettingsRow.icon(Icons.block_rounded),

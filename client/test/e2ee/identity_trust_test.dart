@@ -75,6 +75,25 @@ void main() {
       expect(t.store.pinnedIk(hexAlbumId(alb), 'bob'), _ik(2));
     });
 
+    test('judging an old list neither pins nor announces', () async {
+      final announced = <String>[];
+      final t =
+          await newTrust(onChanged: (_, token, __) => announced.add(token));
+      final alb = _albumId(1);
+      await t.trust
+          .reconcile(alb, [PeerIdentity(memberToken: 'bob', ikPub: _ik(2))]);
+
+      final states = await t.trust.judge(alb, [
+        PeerIdentity(memberToken: 'bob', ikPub: _ik(3)),
+        PeerIdentity(memberToken: 'cy', ikPub: _ik(4)),
+      ]);
+
+      expect(states,
+          {'bob': TrustState.changed, 'cy': TrustState.unverified});
+      expect(announced, isEmpty);
+      expect(t.store.pinnedIk(hexAlbumId(alb), 'cy'), isNull);
+    });
+
     test('a changed pin is announced so it can be recorded', () async {
       final announced = <({Uint8List album, String token})>[];
       final t = await newTrust(

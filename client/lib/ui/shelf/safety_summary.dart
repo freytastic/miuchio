@@ -2,17 +2,19 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:miuchio/data/api/album_api.dart';
-import 'package:miuchio/data/models/album_model.dart';
 import 'package:miuchio/e2ee/identity.dart';
 import 'package:miuchio/e2ee/identity_trust.dart';
+import 'package:miuchio/ui/people/roster_tally.dart';
+import 'package:miuchio/ui/providers/app_state.dart';
 
 // Counts distinct verified peer keys locally to avoid cross album identity linking
 Future<String?> safetyNumberSummary({
-  required List<AlbumModel> albums,
+  required AppState state,
   required IdentityTrust trust,
   required IdentityService identity,
   AlbumService? service,
 }) async {
+  final albums = state.albums;
   if (albums.isEmpty) return null;
   final svc = service ?? AlbumService();
 
@@ -27,7 +29,7 @@ Future<String?> safetyNumberSummary({
   final peers = <String>{};
   for (final a in albums) {
     try {
-      for (final m in await svc.listMembers(a.id)) {
+      for (final m in await RosterTally.instance.load(state, a, svc)) {
         if (m.revoked) continue;
         final ik = m.profile.ikPub;
         if (ik == null || ik.isEmpty) continue;
