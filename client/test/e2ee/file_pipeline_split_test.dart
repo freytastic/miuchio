@@ -6,6 +6,7 @@ import 'package:miuchio/crypto/primitives.dart';
 import 'package:miuchio/crypto/wire_format.dart';
 import 'package:miuchio/e2ee/album_keys.dart';
 import 'package:miuchio/e2ee/file_pipeline.dart';
+import 'package:miuchio/e2ee/sealed_time.dart';
 
 import '../secure_store/mock_secure_key_store.dart';
 
@@ -49,6 +50,9 @@ void main() {
     final b = await FilePipeline.wrapKeys(
         aks: aks, albumIdBytes: _album, epoch: 1, media: media);
 
+    final time = SealedTime.photo(media.mediaId);
+    expect(await time.open(aks, _album, a.timeCt!), isNotNull);
+    expect(await time.open(aks, _album, b.timeCt!), isNotNull);
     expect(a.cipherBytes, b.cipherBytes);
     expect(a.blobSha256, b.blobSha256);
     expect(await _unwrap(a, _mk(1)), media.dek);

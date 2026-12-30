@@ -14,6 +14,7 @@ import 'expected_ik_resolver.dart' show SelfTokenLookup;
 import 'identity.dart';
 import 'invite_api.dart';
 import 'prekey_api.dart';
+import 'sealed_time.dart';
 import 'x3dh_session.dart';
 
 typedef PinnedIkLookupFn = Uint8List? Function(
@@ -153,7 +154,7 @@ class InviteInitiator {
           ),
       ];
 
-      Future<Uint8List> deliver(SignedNote signedNote) =>
+      Future<Uint8List> deliver(SignedNote signedNote) async =>
           _invites.deliverExistingUser(
             albumId: uuidFromBytes(albumId),
             targetMiuchioId: miuchioId,
@@ -162,6 +163,8 @@ class InviteInitiator {
             envelopes: envelopes,
             note: signedNote,
             extraNotes: extraNotes,
+            timeCt: await SealedTime.member(signedNote.note.memberToken)
+                .seal(_aks, albumId, epochs.last, _now()),
           );
 
       Uint8List token;

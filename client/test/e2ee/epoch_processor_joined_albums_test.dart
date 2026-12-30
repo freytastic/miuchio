@@ -37,6 +37,7 @@ class _CapturingInvites implements InviteApi {
     required List<DeliverEnvelope> envelopes,
     required SignedNote note,
     List<SignedNote> extraNotes = const [],
+    Uint8List? timeCt,
   }) =>
       throw UnimplementedError();
 }

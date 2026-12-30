@@ -60,6 +60,7 @@ class MediaApi implements MediaApiInterface {
       'wrap_nonce': base64Encode(env.wrapNonce),
       'wrap_tag_ct': base64Encode(env.wrapTagCT),
       'epoch_tag': env.epoch,
+      if (env.timeCt != null) 'time_ct': base64Encode(env.timeCt!),
     };
     if (env.hasThumb) {
       body['thumb_size'] = env.thumbSize;

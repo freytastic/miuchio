@@ -10,7 +10,9 @@ import 'package:miuchio/e2ee/authority_records.dart';
 import 'package:miuchio/e2ee/epoch_rotator.dart' show IdentityMismatchException;
 import 'package:miuchio/e2ee/identity.dart';
 import 'package:miuchio/e2ee/invite.dart';
+import 'package:miuchio/e2ee/interaction_format.dart';
 import 'package:miuchio/e2ee/invite_api.dart';
+import 'package:miuchio/e2ee/sealed_time.dart';
 import 'package:miuchio/e2ee/prekey_api.dart';
 import 'package:miuchio/e2ee/prekey_bundle.dart';
 import 'package:miuchio/e2ee/x3dh_session.dart';
@@ -64,6 +66,7 @@ class _CaptureInviteApi implements InviteApi {
   int? opkIdx;
   List<DeliverEnvelope> envelopes = const [];
   final List<SignedNote> notes = [];
+  final List<Uint8List?> times = [];
   List<SignedNote> extraNotes = const [];
   // Set to answer the first delivery the way the server does for a returning
   // member, with the token and generation it already holds
@@ -78,12 +81,14 @@ class _CaptureInviteApi implements InviteApi {
     required List<DeliverEnvelope> envelopes,
     required SignedNote note,
     List<SignedNote> extraNotes = const [],
+    Uint8List? timeCt,
   }) async {
     this.albumId = albumId;
     this.targetMiuchioId = targetMiuchioId;
     this.ekPub = ekPub;
     this.opkIdx = opkIdx;
     this.envelopes = envelopes;
+    times.add(timeCt);
     notes.add(note);
     this.extraNotes = extraNotes;
     final m = mismatch;
@@ -203,6 +208,10 @@ void main() {
     expect(await Sign.verify(aliceIkPub, note.note.signedBytes(), note.sig),
         isTrue);
     expect(capture.extraNotes, isEmpty);
+    expect(
+        await SealedTime.member(token)
+            .open(aliceAks, albumId, capture.times.single!),
+        InteractionBody.minuteOf(fixed));
 
     for (var i = 0; i < 3; i++) {
       final env = capture.envelopes[i];
@@ -348,6 +357,10 @@ void main() {
     final retry = capture.notes.last;
     expect(retry.note.memberToken, equals(reusedToken));
     expect(retry.note.generation, 3);
+    expect(
+        await SealedTime.member(reusedToken)
+            .open(aliceAks, albumId, capture.times.last!),
+        InteractionBody.minuteOf(fixed));
     expect(
         await Sign.verify(await alice.svc.currentIkPub(),
             retry.note.signedBytes(), retry.sig),
