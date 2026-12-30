@@ -133,12 +133,7 @@ void main() {
       mediaType: 'video',
     );
     record = _recordFromEnvelope(env);
-    fileKey = MediaCacheKey(
-      albumId: record.albumId,
-      mediaId: record.id,
-      epochTag: 0,
-      asset: CacheAsset.file,
-    );
+    fileKey = MediaCacheKey.of(record, CacheAsset.file);
     api.records.add(record);
     api.bytesByUrl['fake://${record.id}'] = env.cipherBytes;
   });
@@ -224,16 +219,8 @@ void main() {
         plaintext: l1, ciphertext: l2, api: api, aks: counter);
     await mgr2.acceptNewMedia(trecord);
 
-    final thumbKey = MediaCacheKey(
-        albumId: trecord.albumId,
-        mediaId: trecord.id,
-        epochTag: 0,
-        asset: CacheAsset.thumb);
-    final fileKey2 = MediaCacheKey(
-        albumId: trecord.albumId,
-        mediaId: trecord.id,
-        epochTag: 0,
-        asset: CacheAsset.file);
+    final thumbKey = MediaCacheKey.of(trecord, CacheAsset.thumb);
+    final fileKey2 = MediaCacheKey.of(trecord, CacheAsset.file);
     expect(await l2.readBlob(thumbKey), isNotNull);
     expect(counter.useMkCalls, 1);
     expect(await l2.readBlob(fileKey2), isNull);
@@ -255,12 +242,7 @@ void main() {
   test('seedFromUpload seals plaintext into L2', () async {
     await mgr.seedFromUpload(
         albumId: record.albumId, env: env, uploaderToken: 'me');
-    final mid = env.mediaIdString;
-    final k = MediaCacheKey(
-        albumId: record.albumId,
-        mediaId: mid,
-        epochTag: env.epoch,
-        asset: CacheAsset.file);
+    final k = MediaCacheKey.of(record, CacheAsset.file);
     expect(l1.get(k), equals(env.filePlaintext));
     expect(await l2.readBlob(k), equals(env.filePlaintext));
   });
@@ -312,9 +294,9 @@ void main() {
       ciphertext: l2,
       api: api,
       aks: aks,
-      saveMark: (albumId, mediaId) {
+      saveMark: (albumId, mediaId, uploadId) {
         if (++tries == 1) throw StateError('database busy');
-        return l2.markDeleted(albumId, mediaId);
+        return l2.markDeleted(albumId, mediaId, uploadId);
       },
       markRetries: const [Duration.zero],
     );

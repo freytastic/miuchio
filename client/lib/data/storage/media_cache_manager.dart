@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:miuchio/crypto/uuid_bytes.dart';
 import 'package:miuchio/data/api/api_error.dart';
 import 'package:miuchio/data/api/media_api.dart';
+import 'package:miuchio/data/upload_marks.dart';
 import 'package:miuchio/e2ee/album_keys.dart';
 import 'package:miuchio/e2ee/file_decryptor.dart';
 import 'package:miuchio/e2ee/file_pipeline.dart';
@@ -40,12 +41,13 @@ class MediaCacheManager {
   final Map<String, int> _albumGen = {};
   // Confirmed deletions keep late fills out of RAM, the sealed cache guards
   // its own writes
-  final Set<String> _deleted = {};
+  final UploadMarks _deleted = UploadMarks();
   final StreamController<String> _mediaDeleted =
       StreamController<String>.broadcast();
   // Holders of their own plaintext, like shelf covers, drop these
   Stream<String> get mediaDeleted => _mediaDeleted.stream;
-  final Future<void> Function(String albumId, String mediaId) _saveMark;
+  final Future<void> Function(String albumId, String mediaId, String? uploadId)
+      _saveMark;
   final List<Duration> _markRetries;
   bool _closed = false;
 
@@ -81,7 +83,8 @@ class MediaCacheManager {
     required MediaApiInterface api,
     required AlbumKeyStore aks,
     // Tests swap these to fail the mark and shorten the waits
-    Future<void> Function(String albumId, String mediaId)? saveMark,
+    Future<void> Function(String albumId, String mediaId, String? uploadId)?
+        saveMark,
     List<Duration> markRetries = const [
       Duration(seconds: 2),
       Duration(seconds: 15),
@@ -96,24 +99,21 @@ class MediaCacheManager {
     _installSub = aks.installed.listen(_onKeyInstalled);
   }
 
+  bool _isDeleted(MediaRecord r) => _deleted.covers(r.id, r.uploadId);
+
   // Preview records lack full file wraps and must not replace complete records
   Future<Uint8List> getDecrypted(MediaRecord r,
       {required bool thumb, bool preview = false}) async {
     final pt = await _getDecrypted(r, thumb: thumb, preview: preview);
-    if (_deleted.contains(r.id)) throw MediaDeletedError(r.id);
+    if (_isDeleted(r)) throw MediaDeletedError(r.id);
     return pt;
   }
 
   Future<Uint8List> _getDecrypted(MediaRecord r,
       {required bool thumb, required bool preview}) async {
     if (_closed) throw StateError('media cache is shut down');
-    if (_deleted.contains(r.id)) throw MediaDeletedError(r.id);
-    final k = MediaCacheKey(
-      albumId: r.albumId,
-      mediaId: r.id,
-      epochTag: r.epochTag,
-      asset: thumb ? CacheAsset.thumb : CacheAsset.file,
-    );
+    if (_isDeleted(r)) throw MediaDeletedError(r.id);
+    final k = MediaCacheKey.of(r, thumb ? CacheAsset.thumb : CacheAsset.file);
 
     final ram = _l1.get(k);
     if (ram != null) {
@@ -128,7 +128,7 @@ class MediaCacheManager {
       final pt = await pending.f;
       // Persist the full record even when a preview started the shared fetch
       if (pending.preview && !preview && _writable(k, gen)) {
-        _track(k, _l2.writeRecord(r));
+        _track(k, _l2.fillRecord(r));
       }
       return pt;
     }
@@ -230,8 +230,8 @@ class MediaCacheManager {
             () async {
               if (preview) {
                 await _l2.writeRecordIfAbsent(r);
-              } else {
-                await _l2.writeRecord(r);
+              } else if (!await _l2.fillRecord(r)) {
+                return;
               }
               await _l2.writeBlob(k, pt);
             },
@@ -276,12 +276,7 @@ class MediaCacheManager {
     try {
       await _l2.writeRecord(r);
       if (!r.hasThumb) return;
-      final thumbK = MediaCacheKey(
-        albumId: r.albumId,
-        mediaId: r.id,
-        epochTag: r.epochTag,
-        asset: CacheAsset.thumb,
-      );
+      final thumbK = MediaCacheKey.of(r, CacheAsset.thumb);
       if (await _l2.readBlob(thumbK) == null) {
         await _coldFill(r, thumbK, thumb: true);
         // Warming must finish the disk write
@@ -311,7 +306,7 @@ class MediaCacheManager {
   }) async {
     if (_closed) return;
     final mid = env.mediaIdString;
-    await _l2.writeRecord(MediaRecord(
+    final record = MediaRecord(
       id: mid,
       albumId: albumId,
       uploaderToken: uploaderToken,
@@ -328,28 +323,20 @@ class MediaCacheManager {
       thumbWrapTagCT: env.thumbWrapTagCT,
       thumbSize: env.hasThumb ? env.thumbSize : null,
       thumbSha256: env.thumbSha256,
-    ));
+      timeCt: env.timeCt,
+    );
+    await _l2.writeRecord(record);
     await Trace.measure<void>(
       'media.seedUpload',
       () async {
-        final fileK = MediaCacheKey(
-          albumId: albumId,
-          mediaId: mid,
-          epochTag: env.epoch,
-          asset: CacheAsset.file,
-        );
+        final fileK = MediaCacheKey.of(record, CacheAsset.file);
         final file = env.filePlaintext;
         if (file != null) {
           if (fullToL1 && !_closed) _l1.put(fileK, file);
           await _l2.writeBlob(fileK, file);
         }
         if (env.hasThumb && env.thumbPlaintext != null) {
-          final thumbK = MediaCacheKey(
-            albumId: albumId,
-            mediaId: mid,
-            epochTag: env.epoch,
-            asset: CacheAsset.thumb,
-          );
+          final thumbK = MediaCacheKey.of(record, CacheAsset.thumb);
           if (!_closed) _l1.put(thumbK, env.thumbPlaintext!);
           await _l2.writeBlob(thumbK, env.thumbPlaintext!);
         }
@@ -366,7 +353,9 @@ class MediaCacheManager {
   int _genOf(String albumId) => _albumGen[albumId] ?? 0;
 
   bool _writable(MediaCacheKey k, int gen) =>
-      !_closed && gen == _genOf(k.albumId) && !_deleted.contains(k.mediaId);
+      !_closed &&
+      gen == _genOf(k.albumId) &&
+      !_deleted.covers(k.mediaId, k.uploadId);
 
   // Prevent older fills from writing after an album wipe
   void fence(String albumId) => _albumGen[albumId] = _genOf(albumId) + 1;
@@ -392,23 +381,37 @@ class MediaCacheManager {
 
   // Server confirmed deletions only. A mark that fails to save retries in the
   // background, without it an offline restart could show the photo again
-  Future<void> markDeleted(String albumId, String mediaId) async {
-    _deleted.add(mediaId);
-    _l1.removeByMediaId(mediaId);
-    if (!_closed) _mediaDeleted.add(mediaId);
+  Future<void> markDeleted(String albumId, String mediaId,
+      [String? uploadId]) async {
+    _deleted.add(mediaId, uploadId);
+    _l1.removeByMediaId(mediaId, uploadId);
+    // A later upload under the same id stays on the shelf
+    final held = uploadId == null ? null : await uploadOf(mediaId);
+    if (!_closed && (held == null || held == uploadId)) {
+      _mediaDeleted.add(mediaId);
+    }
     try {
-      await _saveMark(albumId, mediaId);
+      await _saveMark(albumId, mediaId, uploadId);
     } catch (_) {
-      unawaited(_retryMark(albumId, mediaId));
+      unawaited(_retryMark(albumId, mediaId, uploadId));
     }
   }
 
-  Future<void> _retryMark(String albumId, String mediaId) async {
+  Future<String?> uploadOf(String mediaId) async {
+    try {
+      return (await _l2.readRecord(mediaId))?.uploadId;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _retryMark(
+      String albumId, String mediaId, String? uploadId) async {
     for (final wait in _markRetries) {
       await Future<void>.delayed(wait);
       if (_closed) return;
       try {
-        await _saveMark(albumId, mediaId);
+        await _saveMark(albumId, mediaId, uploadId);
         return;
       } catch (_) {}
     }

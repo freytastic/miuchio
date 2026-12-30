@@ -57,9 +57,13 @@ class MediaPlaintextCache {
   }
 
   // Callers don't always know the album_id
-  void removeByMediaId(String mediaId) {
+  // Without an upload every one under the id goes
+  void removeByMediaId(String mediaId, [String? uploadId]) {
     _map.removeWhere((k, v) {
-      if (k.mediaId == mediaId) {
+      if (k.mediaId == mediaId &&
+          (uploadId == null ||
+              k.uploadId == null ||
+              k.uploadId == uploadId)) {
         _bytes -= v.length;
         return true;
       }
