@@ -9,8 +9,11 @@ import 'album_copy.dart';
 class FirstPhoto extends StatelessWidget {
   final VoidCallback? onAdd;
   final VoidCallback? onInvite;
+  // The most photos one pick can add
+  final int batch;
 
-  const FirstPhoto({super.key, required this.onAdd, this.onInvite});
+  const FirstPhoto(
+      {super.key, required this.onAdd, this.onInvite, required this.batch});
 
   @override
   Widget build(BuildContext context) {
@@ -72,6 +75,9 @@ class FirstPhoto extends StatelessWidget {
                 ),
               ),
             ),
+          SizedBox(height: invite == null ? 18 : 10),
+          Text(AlbumCopy.batchLimit(batch),
+              textAlign: TextAlign.center, style: Warm.firstPhotoLimit),
         ],
       ),
     );

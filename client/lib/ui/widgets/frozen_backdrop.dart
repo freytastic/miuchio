@@ -7,6 +7,17 @@ import 'package:miuchio/diagnostics/fx.dart';
 import 'package:miuchio/ui/theme/warm_tokens.dart';
 import 'package:miuchio/ui/widgets/peek_route.dart';
 
+// The last painted frame of the full page under this route, when there is one
+RenderRepaintBoundary? routeBehind(BuildContext context) {
+  final route = ModalRoute.of(context);
+  final behind = route is RouteBehind ? route.behind : null;
+  if (behind == null || !behind.opaque || !behind.isActive) return null;
+  final box = behind.subtreeContext?.findRenderObject();
+  return box is RenderRepaintBoundary && box.attached && box.hasSize
+      ? box
+      : null;
+}
+
 // Blurs the still route behind once instead of every frame and stands in for
 // it while this route is open, otherwise the filter stays live
 class FrozenBackdrop extends StatefulWidget {
@@ -62,11 +73,8 @@ class _FrozenBackdropState extends State<FrozenBackdrop> {
 
   void _freeze() {
     if (!mounted || widget.sigma <= 0) return;
-    final route = ModalRoute.of(context);
-    final behind = route is RouteBehind ? route.behind : null;
-    if (behind == null || !behind.opaque || !behind.isActive) return;
-    final box = behind.subtreeContext?.findRenderObject();
-    if (box is! RenderRepaintBoundary || !box.attached || !box.hasSize) return;
+    final box = routeBehind(context);
+    if (box == null) return;
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final scale = math.min(dpr, FrozenBackdrop._sigmaPx / widget.sigma);
     final shots = _capture(box, dpr, scale);

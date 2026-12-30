@@ -14,6 +14,9 @@ import 'package:miuchio/data/storage/media_cache_manager.dart';
 import 'package:miuchio/data/storage/media_catalog.dart';
 import 'package:miuchio/data/storage/name_cache.dart';
 import 'package:miuchio/data/storage/safety_store.dart';
+import 'package:miuchio/domain/account/leave_choice.dart';
+import 'package:miuchio/domain/interactions/interactions.dart';
+import 'package:miuchio/domain/interactions/photo_thread.dart';
 import 'package:miuchio/domain/upload/upload_ports.dart';
 import 'package:miuchio/crypto/uuid_bytes.dart';
 import 'package:miuchio/ui/album/add_people_sheet.dart';
@@ -34,8 +37,10 @@ import 'package:miuchio/ui/album/peek_dock.dart';
 import 'package:miuchio/ui/album/photo_delete.dart';
 import 'package:miuchio/ui/album/photo_peek.dart';
 import 'package:miuchio/ui/album/photo_select.dart';
+import 'package:miuchio/ui/album/photo_talk.dart';
 import 'package:miuchio/ui/album/safety_copy.dart';
 import 'package:miuchio/ui/album/safety_flows.dart';
+import 'package:miuchio/ui/album/talk_copy.dart';
 import 'package:miuchio/ui/providers/latest_only.dart';
 import 'package:miuchio/ui/providers/upload_queue_model.dart';
 import 'package:miuchio/ui/widgets/upload_pill.dart';
@@ -70,6 +75,16 @@ Future<List<XFile>> _systemPicker({int limit = 0}) =>
 
 typedef MultiImagePicker = Future<List<XFile>> Function({int limit});
 
+// One upload in an album, with its comments open or not
+class PhotoLink {
+  final String albumId;
+  final String uploadId;
+  final bool comments;
+
+  const PhotoLink(
+      {required this.albumId, required this.uploadId, required this.comments});
+}
+
 class AlbumDetailScreen extends StatefulWidget {
   final AlbumModel album;
   final AlbumService albumService;
@@ -77,6 +92,8 @@ class AlbumDetailScreen extends StatefulWidget {
   final MultiImagePicker? pickImages;
   // Opens the photo picker as soon as the album can take uploads
   final bool addOnOpen;
+  // Opens this photo once the album has it
+  final PhotoLink? openPhoto;
 
   AlbumDetailScreen({
     super.key,
@@ -85,6 +102,7 @@ class AlbumDetailScreen extends StatefulWidget {
     this.mediaApi,
     this.pickImages,
     this.addOnOpen = false,
+    this.openPhoto,
   }) : albumService = albumService ?? AlbumService();
 
   @override
@@ -98,6 +116,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
   AlbumFeedState _feed = AlbumFeedState.loadingNoCache;
   bool _markedOpenSeen = false;
   late bool _addPending = widget.addOnOpen;
+  late PhotoLink? _linked = widget.openPhoto;
 
   // Deduplicate events repeated by unrelated AppState notifications
   String? _lastSeenMediaAddedId;
@@ -229,7 +248,8 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
           ),
       ],
       yours: _yours(),
-      deleteByDefault: context.read<AppState>().deleteMediaOnLeave,
+      usual: context.read<AppState>().leaveChoice,
+      talk: _hasTalk,
       start: start,
     );
     if (decision == null || !mounted) return;
@@ -240,8 +260,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
     final messenger = ScaffoldMessenger.of(context);
     // We pop ourselves, so the removal notice must not pop again
     _accessLost = true;
-    final note = await _handOver(heir,
-        leave: true, deletePhotos: decision.deletePhotos);
+    final note = await _handOver(heir, leave: true, choice: decision.choice);
     if (note != null) {
       _accessLost = false;
       messenger.showSnackBar(_note(note));
@@ -253,7 +272,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
 
   // Null when the handover committed, otherwise what to tell the user
   Future<String?> _handOver(AlbumMember m,
-      {required bool leave, bool deletePhotos = false}) async {
+      {required bool leave, LeaveChoice choice = const LeaveChoice()}) async {
     final albumId = uuidToBytes(widget.album.id);
     final myToken = widget.album.memberToken;
     if (albumId == null || myToken == null) return AlbumCopy.makeOwnerFailed;
@@ -266,7 +285,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
         selfToken: base64.decode(base64.normalize(myToken)),
         successorToken: base64.decode(base64.normalize(m.memberToken)),
         leave: leave,
-        deleteMedia: deletePhotos,
+        choice: choice,
       );
     } on ApiError catch (e) {
       return e.code == 'E_SUCCESSOR_INELIGIBLE'
@@ -285,15 +304,16 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
       _members.where((m) => m.role == 'admin' && !m.revoked).firstOrNull;
 
   Future<void> _leave() async {
-    final deletePhotos = await askLeave(context,
+    final choice = await askLeave(context,
         title: _title,
         yours: _yours(),
-        deleteByDefault: context.read<AppState>().deleteMediaOnLeave);
-    if (deletePhotos == null || !mounted) return;
-    await _leaveNow(deletePhotos);
+        usual: context.read<AppState>().leaveChoice,
+        talk: _hasTalk);
+    if (choice == null || !mounted) return;
+    await _leaveNow(choice);
   }
 
-  Future<void> _leaveNow(bool deletePhotos, {String? said}) async {
+  Future<void> _leaveNow(LeaveChoice choice, {String? said}) async {
     final albumId = uuidToBytes(widget.album.id);
     final myToken = widget.album.memberToken;
     if (albumId == null || myToken == null) return;
@@ -301,20 +321,25 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
     final route = ModalRoute.of(context);
     final messenger = ScaffoldMessenger.of(context);
     final removal = context.read<MemberRemovalCoordinator>();
+    final state = context.read<AppState>();
+    final hasTalk = _hasTalk;
     // We pop ourselves, so the removal notice must not pop again
     _accessLost = true;
     try {
-      await removal.leave(albumId, base64.decode(base64.normalize(myToken)),
-          deleteMedia: deletePhotos);
+      await removal.leave(
+          albumId, base64.decode(base64.normalize(myToken)), choice);
     } on MemberRemovalException {
       _accessLost = false;
+      state.refreshSummarySoon();
       messenger.showSnackBar(_note(AlbumCopy.leaveFailed));
       return;
     } catch (_) {
       // The server already let us go, a failed local wipe is retried by cleanup
     }
-    messenger.showSnackBar(_note(
-        said ?? (deletePhotos ? AlbumCopy.leftDeleted : AlbumCopy.left)));
+    messenger.showSnackBar(_note(said ??
+        AlbumCopy.leftDeleted(hasTalk
+            ? choice
+            : choice.copyWith(interactions: false))));
     _closeAlbum(navigator, route);
   }
 
@@ -362,16 +387,18 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
     if (await _kick(m)) messenger.showSnackBar(_note(AlbumCopy.inviteCancelled));
   }
 
-  Future<bool> _kick(AlbumMember m) async {
+  Future<bool> _kick(AlbumMember m, {bool withTalk = false}) async {
     final albumId = uuidToBytes(widget.album.id);
     if (albumId == null) return false;
     final messenger = ScaffoldMessenger.of(context);
     final removal = context.read<MemberRemovalCoordinator>();
     try {
       await removal.kick(
-          albumId, base64.decode(base64.normalize(m.memberToken)));
+          albumId, base64.decode(base64.normalize(m.memberToken)),
+          generation: m.generation, removeInteractions: withTalk);
     } on MemberRemovalException {
       messenger.showSnackBar(_note(AlbumCopy.removeFailed));
+      if (mounted) unawaited(_loadMembers());
       return false;
     } catch (_) {
       // Revoked already, rotation recovery finishes the key change
@@ -439,6 +466,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
             EncryptedThumbnail(record: r, cache: cache),
         ],
         photoCount: theirs.length,
+        talk: _hasTalk,
       );
       if (choice != PersonPick.security || !mounted) break;
       await _openSafetyNumber(m);
@@ -468,21 +496,24 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
           say(AlbumCopy.blockedRemoved(name));
         }
       case PersonPick.blockAndLeave:
-        final deletePhotos = await askLeave(context,
+        final choice = await askLeave(context,
             title: _title,
             yours: _yours(),
             blockName: name,
-            deleteByDefault: context.read<AppState>().deleteMediaOnLeave);
-        if (deletePhotos == null || !mounted) return;
+            usual: context.read<AppState>().leaveChoice,
+            talk: _hasTalk);
+        if (choice == null || !mounted) return;
         if (await blockThem() && mounted) {
           // People may be open over the album, and must go with it
           Navigator.of(context).popUntil((r) => r == album);
-          await _leaveNow(deletePhotos, said: AlbumCopy.blockedLeft(name));
+          await _leaveNow(choice, said: AlbumCopy.blockedLeft(name));
         }
       case PersonPick.owner:
         await _makeOwner(m);
       case PersonPick.remove:
         if (await _kick(m)) say(AlbumCopy.removed(name));
+      case PersonPick.removeWithTalk:
+        if (await _kick(m, withTalk: true)) say(AlbumCopy.removed(name));
     }
   }
 
@@ -510,12 +541,14 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
     ];
   }
 
-  Widget _face(String token, String? name, double size) => MemberFace(
+  Widget _face(String token, String? name, double size,
+          {double letter = 0.36}) =>
+      MemberFace(
         albumId: widget.album.id,
         token: token,
         name: name,
         size: size,
-        style: Warm.acFace.copyWith(fontSize: size * 0.36),
+        style: Warm.acFace.copyWith(fontSize: size * letter),
       );
 
   Future<void> _rename() async {
@@ -536,6 +569,9 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
     for (final m in _members) {
       final e = _memberNames[m.memberToken];
       if (e != null && e.ct == m.profile.nameCt) names[m.memberToken] = e.name;
+    }
+    for (final r in _visible.where(_hasLeft)) {
+      names[r.uploaderToken] = TalkCopy.formerMember;
     }
     final people = _members.where((m) => !m.revoked).length;
     final owner = _owner;
@@ -577,13 +613,15 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
     await PhotoPeek.show(
       context,
       record: record,
-      uploaderName: resolved,
+      uploaderName: _hasLeft(record) ? TalkCopy.formerMember : resolved,
       uploaderFace: _face(record.uploaderToken, resolved, 20),
       action: _actionFor(record),
       mine: _isMine(record),
       onDelete: () => _deleteMedia(record),
       albumTitle: _title,
-      onOpen: (details) => _openViewer(record, details: details),
+      talk: _talk(),
+      onOpen: (to) => _openViewer(record,
+          details: to == PeekOpen.details, comments: to == PeekOpen.notes),
       onAsk: () => _askRemoval(record),
       aspectRatio: preview.aspectRatio,
       previewBuilder: (_) => Image.memory(
@@ -621,13 +659,64 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
   String? _uploaderName(String token) {
     final name = _memberNames[token];
     return _members
-        .where((m) => m.memberToken == token)
+        .where((m) => m.memberToken == token && !m.revoked)
         .map((m) =>
             name != null && name.ct == m.profile.nameCt ? name.name : null)
         .firstOrNull;
   }
 
-  Future<void> _openViewer(MediaRecord record, {bool details = false}) async {
+  AlbumModel get _listed =>
+      _appState?.albums.where((a) => a.id == widget.album.id).firstOrNull ??
+      widget.album;
+
+  bool _hasLeft(MediaRecord r) =>
+      _listed.hasLeft(r.uploaderToken, photo: r.albumSeq);
+
+  bool get _hasTalk =>
+      context.read<Interactions?>()?.available(widget.album.id) ?? false;
+
+  PhotoTalk? _talk() {
+    final interactions = context.read<Interactions?>();
+    if (interactions == null || !_hasTalk) return null;
+    bool gone(ThreadItem i) =>
+        !i.mine && _listed.hasLeft(i.author, interaction: i.seq);
+    String? known(ThreadItem i) =>
+        gone(i) ? null : _uploaderName(i.author) ??
+            _appState?.memberDisplayName(widget.album.id, i.author);
+    return PhotoTalk(
+      interactions: interactions,
+      albumTitle: _title,
+      isOwner: () => mounted && _isOwner,
+      hasLeft: gone,
+      knownName: known,
+      nameOf: (i) => i.mine
+          ? AlbumCopy.you
+          : gone(i)
+              ? TalkCopy.formerMember
+              : known(i) ?? AlbumCopy.unknownMember,
+      faceOf: (i, size) => _face(
+          i.author, i.mine ? _appState?.profileName : known(i), size,
+          letter: 0.38),
+      myFace: (size) => _face(widget.album.memberToken ?? '',
+          _appState?.profileName, size, letter: 0.38),
+    );
+  }
+
+  // Activity points at an exact upload, which may be gone by now
+  void _openLinked() {
+    final link = _linked;
+    if (link == null || !mounted) return;
+    final record =
+        _visible.where((r) => r.uploadId == link.uploadId).firstOrNull;
+    if (record == null) return;
+    _linked = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _openViewer(record, comments: link.comments);
+    });
+  }
+
+  Future<void> _openViewer(MediaRecord record,
+      {bool details = false, bool comments = false}) async {
     final records = _shown;
     final index = records.indexWhere((r) => r.id == record.id);
     if (index < 0) return;
@@ -637,6 +726,9 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
         initialIndex: index,
         albumTitle: _title,
         startDetails: details,
+        talk: _talk(),
+        startComments: comments,
+        hasLeft: _hasLeft,
         cache: context.read<MediaCacheManager>(),
         nameOf: _uploaderName,
         faceOf: (token, size) => _face(token, _uploaderName(token), size),
@@ -709,7 +801,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
       cache = context.read<MediaCacheManager>();
     } catch (_) {}
     for (final r in deletable) {
-      app.hideMedia(widget.album.id, r.id);
+      app.hideMedia(widget.album.id, r.id, r.uploadId);
     }
     messenger.showSnackBar(
         _note(AlbumCopy.deletingPhotos(deletable.length), brief: true));
@@ -780,7 +872,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
     final app = _appState;
     if (app == null) return _items;
     final id = widget.album.id;
-    return _items.where((r) => !app.hidesMedia(id, r.id)).toList();
+    return _items.where((r) => !app.hidesMedia(id, r.id, r.uploadId)).toList();
   }
 
   Future<void> _openLocalFirst() async {
@@ -802,6 +894,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
         _renderSource = 'local';
         _feed = AlbumFeedState.refreshing;
       });
+      _openLinked();
     } catch (e) {
       span.fail(Trace.reasonOf(e));
     }
@@ -1264,6 +1357,11 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
             ? AlbumFeedState.confirmedEmpty
             : AlbumFeedState.showingCached;
       });
+      _openLinked();
+      if (_linked != null) {
+        _linked = null;
+        ScaffoldMessenger.of(context).showSnackBar(_note(TalkCopy.gone));
+      }
       final landed = {for (final item in items) item.id};
       // Release overlays before the best effort seen write
       _uploads?.recordsLanded(widget.album.id, landed);
@@ -1534,6 +1632,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
                       selection: _selection,
                       empty: _filterToken == null
                           ? FirstPhoto(
+                              batch: _maxBatch,
                               onAdd: (syncing || keyBlock != null)
                                   ? null
                                   : _pickAndUpload,

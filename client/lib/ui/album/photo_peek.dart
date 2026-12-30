@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
+import 'package:miuchio/domain/interactions/photo_thread.dart';
 import 'package:miuchio/e2ee/media_record.dart';
 import 'package:miuchio/ui/theme/warm_tokens.dart';
 import 'package:miuchio/ui/widgets/blur_scrim.dart';
@@ -12,8 +13,12 @@ import 'package:miuchio/ui/widgets/peek_route.dart';
 
 import 'album_copy.dart';
 import 'delete_photos_panel.dart';
+import 'hearts_panel.dart';
+import 'peek_dock.dart';
+import 'photo_heart.dart';
 import 'photo_sheets.dart';
-import 'package:miuchio/ui/album/peek_dock.dart';
+import 'photo_talk.dart';
+import 'talk_copy.dart';
 
 typedef PeekFullImageBuilder = Widget Function(
   BuildContext context,
@@ -21,6 +26,9 @@ typedef PeekFullImageBuilder = Widget Function(
   int cacheHeight,
   VoidCallback onReady,
 );
+
+// What the full screen viewer comes up with
+enum PeekOpen { photo, details, notes }
 
 class PhotoPeek extends StatefulWidget {
   final MediaRecord record;
@@ -32,7 +40,9 @@ class PhotoPeek extends StatefulWidget {
   final bool mine;
   final Future<void> Function() onDelete;
   final String albumTitle;
-  final ValueChanged<bool> onOpen;
+  // Null where the album has no hearts and comments
+  final PhotoTalk? talk;
+  final ValueChanged<PeekOpen> onOpen;
   // True once the owner was asked, which closes the peek
   final Future<bool> Function() onAsk;
   final double aspectRatio;
@@ -48,6 +58,7 @@ class PhotoPeek extends StatefulWidget {
     this.mine = true,
     required this.onDelete,
     required this.albumTitle,
+    this.talk,
     required this.onOpen,
     required this.onAsk,
     required this.aspectRatio,
@@ -67,7 +78,8 @@ class PhotoPeek extends StatefulWidget {
     bool mine = true,
     required Future<void> Function() onDelete,
     required String albumTitle,
-    required ValueChanged<bool> onOpen,
+    PhotoTalk? talk,
+    required ValueChanged<PeekOpen> onOpen,
     required Future<bool> Function() onAsk,
     required double aspectRatio,
     required WidgetBuilder previewBuilder,
@@ -84,6 +96,7 @@ class PhotoPeek extends StatefulWidget {
           mine: mine,
           onDelete: onDelete,
           albumTitle: albumTitle,
+          talk: talk,
           onOpen: onOpen,
           onAsk: onAsk,
           aspectRatio: aspectRatio,
@@ -97,7 +110,8 @@ class PhotoPeek extends StatefulWidget {
   State<PhotoPeek> createState() => _PhotoPeekState();
 }
 
-class _PhotoPeekState extends State<PhotoPeek> with TickerProviderStateMixin {
+class _PhotoPeekState extends State<PhotoPeek>
+    with TickerProviderStateMixin, HeartTap {
   static const _photoSpring = SpringDescription(
     mass: 1.1,
     stiffness: 90,
@@ -134,10 +148,16 @@ class _PhotoPeekState extends State<PhotoPeek> with TickerProviderStateMixin {
   );
   late final Timer _captionDelay;
   late final Timer _controlsDelay;
+  late final PhotoThread? _thread =
+      widget.talk?.interactions.thread(widget.record);
+  // Why a heart did not go through
+  String? _said;
+  Timer? _saidFor;
 
   @override
   void initState() {
     super.initState();
+    _thread?.addListener(_hear);
     _captionDelay = Timer(
       const Duration(milliseconds: 60),
       () => _caption.forward(),
@@ -150,6 +170,9 @@ class _PhotoPeekState extends State<PhotoPeek> with TickerProviderStateMixin {
 
   @override
   void dispose() {
+    _thread?.removeListener(_hear);
+    _thread?.dispose();
+    _saidFor?.cancel();
     _captionDelay.cancel();
     _controlsDelay.cancel();
     (_entry as CurvedAnimation).dispose();
@@ -171,9 +194,24 @@ class _PhotoPeekState extends State<PhotoPeek> with TickerProviderStateMixin {
   }
 
   // The peek makes way for the full screen viewer
-  void _open(bool details) {
+  void _open(PeekOpen what) {
     Navigator.of(context).pop();
-    widget.onOpen(details);
+    widget.onOpen(what);
+  }
+
+  void _hear() => hearRefusal(_thread!);
+
+  @override
+  void say(String text) {
+    _saidFor?.cancel();
+    setState(() => _said = text);
+    _saidFor =
+        Timer(const Duration(seconds: 4), () => setState(() => _said = null));
+  }
+
+  Future<void> _hearts() async {
+    await showHearts(context, thread: _thread!, talk: widget.talk!);
+    if (mounted) _hear();
   }
 
   Future<void> _ask() async {
@@ -232,14 +270,22 @@ class _PhotoPeekState extends State<PhotoPeek> with TickerProviderStateMixin {
                                   key: const Key('photo-peek-frame'),
                                   width: photoWidth,
                                   height: photoHeight,
-                                  child: _Photo(
-                                    sharpen: _sharp,
-                                    settle: _photo,
-                                    child: _PeekImage(
-                                      previewBuilder: widget.previewBuilder,
-                                      fullImageBuilder: widget.fullImageBuilder,
-                                      cacheWidth: cacheWidth,
-                                      cacheHeight: cacheHeight,
+                                  child: Semantics(
+                                    button: true,
+                                    label: TalkCopy.openPhoto,
+                                    child: GestureDetector(
+                                      onTap: () => _open(PeekOpen.photo),
+                                      child: _Photo(
+                                        sharpen: _sharp,
+                                        settle: _photo,
+                                        child: _PeekImage(
+                                          previewBuilder: widget.previewBuilder,
+                                          fullImageBuilder:
+                                              widget.fullImageBuilder,
+                                          cacheWidth: cacheWidth,
+                                          cacheHeight: cacheHeight,
+                                        ),
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -261,8 +307,12 @@ class _PhotoPeekState extends State<PhotoPeek> with TickerProviderStateMixin {
                                   scaleFrom: 0.96,
                                   child: PeekDock(
                                     action: widget.action,
-                                    onOpen: () => _open(false),
-                                    onDetails: () => _open(true),
+                                    thread: _thread,
+                                    onHeart: () =>
+                                        unawaited(tapHeart(_thread!)),
+                                    onHearts: () => unawaited(_hearts()),
+                                    onNotes: () => _open(PeekOpen.notes),
+                                    onDetails: () => _open(PeekOpen.details),
                                     onDelete: _confirmDelete,
                                     onAsk: _ask,
                                   ),
@@ -278,10 +328,69 @@ class _PhotoPeekState extends State<PhotoPeek> with TickerProviderStateMixin {
               ),
             ),
           ),
+          Positioned(
+            top: MediaQuery.paddingOf(context).top + 16,
+            left: 22,
+            right: 22,
+            child: IgnorePointer(
+              child: AnimatedSwitcher(
+                duration: Warm.quick,
+                child: _said == null
+                    ? const SizedBox.shrink()
+                    : _Said(_said!, key: ValueKey(_said)),
+              ),
+            ),
+          ),
         ],
       ),
     );
   }
+}
+
+class _Said extends StatelessWidget {
+  final String text;
+
+  const _Said(this.text, {super.key});
+
+  @override
+  Widget build(BuildContext context) => Center(
+        child: Material(
+          color: const Color(0xE62A2622),
+          borderRadius: BorderRadius.circular(18),
+          child: Semantics(
+            liveRegion: true,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+              child: Text(text,
+                  textAlign: TextAlign.center,
+                  style: Warm.trayLabel
+                      .copyWith(fontSize: 12.5, color: Colors.white)),
+            ),
+          ),
+        ),
+      );
+}
+
+// Says that a tap on the photo opens it
+class _OpenMark extends StatelessWidget {
+  const _OpenMark();
+
+  @override
+  Widget build(BuildContext context) => const Positioned(
+        top: 8,
+        right: 8,
+        child: ExcludeSemantics(
+          child: SizedBox.square(
+            dimension: 26,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                  color: Color(0x801C1917), shape: BoxShape.circle),
+              child: Icon(Icons.arrow_outward_rounded,
+                  size: 17, color: Colors.white),
+            ),
+          ),
+        ),
+      );
 }
 
 class _Rise extends StatelessWidget {
@@ -422,6 +531,7 @@ class _PeekImageState extends State<_PeekImage> {
             _showFull,
           ),
         ),
+        const _OpenMark(),
       ],
     );
   }

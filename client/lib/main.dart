@@ -22,6 +22,7 @@ import 'package:miuchio/app/avatar_wiring.dart';
 import 'package:miuchio/app/backup_vault.dart';
 import 'package:miuchio/app/cover_wiring.dart';
 import 'package:miuchio/app/device_wipe.dart';
+import 'package:miuchio/app/interaction_wiring.dart';
 import 'package:miuchio/app/key_recovery.dart';
 import 'package:miuchio/app/profile_recovery.dart';
 import 'package:miuchio/app/name_resolvers.dart';
@@ -39,6 +40,7 @@ import 'package:miuchio/data/api/backup_api.dart';
 import 'package:miuchio/data/api/cover_api.dart';
 import 'package:miuchio/data/api/safety_api.dart';
 import 'package:miuchio/data/api/epoch_api.dart' as data_epoch;
+import 'package:miuchio/data/api/interaction_api.dart';
 import 'package:miuchio/data/api/invite_json_client.dart';
 import 'package:miuchio/data/api/media_api.dart';
 import 'package:miuchio/data/api/prekey_json_client.dart';
@@ -54,6 +56,7 @@ import 'package:miuchio/data/storage/cover_cache.dart';
 import 'package:miuchio/data/storage/deletion_marker.dart';
 import 'package:miuchio/data/storage/handover_marker.dart';
 import 'package:miuchio/data/storage/identity_pin_store.dart';
+import 'package:miuchio/data/storage/interaction_store.dart';
 import 'package:miuchio/data/storage/install_guard.dart';
 import 'package:miuchio/data/storage/media_cache_manager.dart';
 import 'package:miuchio/data/storage/media_catalog.dart';
@@ -76,6 +79,8 @@ import 'package:miuchio/domain/account/sign_in_gate.dart';
 import 'package:miuchio/domain/activity/activity_event.dart';
 import 'package:miuchio/domain/activity/activity_recorder.dart';
 import 'package:miuchio/domain/activity/activity_sync.dart';
+import 'package:miuchio/domain/activity/activity_times.dart';
+import 'package:miuchio/domain/interactions/interactions.dart';
 import 'package:miuchio/domain/activity/trust_alarm.dart';
 import 'package:miuchio/domain/albums/album_cleanup.dart';
 import 'package:miuchio/domain/albums/cover_setter.dart';
@@ -377,10 +382,16 @@ void main() async {
     settleRotation: activityStore.settleRotation,
     commit: activityStore.commit,
   );
+  final activityTimes = ActivityTimes(
+    keys: albumKeyStore,
+    createdAt: (albumId) =>
+        appState.albums.where((a) => a.id == albumId).firstOrNull?.createdAt,
+  );
   activitySync = ActivitySync(
     observe: activityRecorder.observe,
     current: () => appState.albums,
     afterEach: () async {
+      await activityStore.settleTimes(activityTimes.open);
       await activityStore.prune(
           albumRowsBefore: DateTime.now().subtract(kActivityWindow));
       await refreshUnread();
@@ -391,12 +402,6 @@ void main() async {
       await refreshUnread();
     } catch (_) {}
   }
-  // Use the same listing for activity and deletion reconciliation
-  appState.attachListingApplied(() {
-    unawaited(activitySync.listed());
-    unawaited(avatarPublisher.sync());
-  });
-
   appState.attachShelfPersistence(mediaSealedCache.saveAlbums);
   final mediaPlaintextCache = MediaPlaintextCache();
   // Seen state must survive media cache eviction
@@ -514,9 +519,27 @@ void main() async {
   late final AlbumWipe wipeLocalAlbum;
 
   final memberRemoval = MemberRemovalCoordinator(
-    revoke: (albumId, token, {deleteMedia = false}) =>
-        albumService.removeMember(uuidFromBytes(albumId), base64.encode(token),
-            deleteMedia: deleteMedia),
+    revoke: (albumId, token,
+        {required generation, required removeInteractions}) async {
+      final album = uuidFromBytes(albumId);
+      final int term;
+      try {
+        term = (await albumAuthority.sync(albumId))?.latestTerm ??
+            (await authorityApi.fetchNotes(albumId)).adminTerm;
+      } catch (_) {
+        return false;
+      }
+      return albumService.removeMember(album, base64.encode(token),
+          memberGeneration: generation,
+          generation: appState.membershipOf(album),
+          adminTerm: term,
+          removeInteractions: removeInteractions);
+    },
+    leave: (albumId, token, choice) {
+      final album = uuidFromBytes(albumId);
+      return albumService.leave(album, base64.encode(token),
+          generation: appState.membershipOf(album), choice: choice);
+    },
     activeTokens: rotationRoster.activeTokens,
     // The server's number, after catching up to it: a phone back from a long
     // absence would otherwise propose an epoch the album already passed
@@ -583,6 +606,39 @@ void main() async {
   final restoreHold = RestoreHold(stopRealtime: realtimeService.disconnect);
   restoreHold.run(albumCleanup.drain);
 
+  final interactionStore =
+      await InteractionStore.open(cacheRootKey: cacheRootKey);
+  final interactions = wireInteractions(
+    api: HttpInteractionApi(apiClient),
+    store: interactionStore,
+    appState: appState,
+    safety: safetyStore,
+    authority: albumAuthority,
+    identity: identityService,
+    pins: identityPinStore,
+    keys: albumKeyStore,
+    mediaApi: mediaApi,
+    catalog: mediaSealedCache,
+    activity: activityStore,
+    activitySync: activitySync,
+    refreshUnread: refreshUnread,
+    selfToken: selfTokenOf,
+    settleRotation: rotationRecovery.request,
+    catchUpKeys: epochProcessor.catchUp,
+  );
+  Future<void> checkInteractions() => interactions.listed({
+        for (final a in appState.albums)
+          if (a.interactionGeneration case final generation?) a.id: generation,
+      });
+  // Use the same listing for activity and deletion reconciliation
+  appState.attachListingApplied(() {
+    unawaited(activitySync.listed());
+    unawaited(avatarPublisher.sync());
+    unawaited(checkInteractions());
+  });
+  // An album that was just accepted may be read from now on
+  safetyStore.addListener(() => unawaited(checkInteractions()));
+
   final realtimeRouter = RealtimeRouter(
     identity: identityService,
     epochProcessor: epochProcessor,
@@ -593,6 +649,7 @@ void main() async {
     memberRemoval: memberRemoval,
     rotationRecovery: rotationRecovery,
     authority: albumAuthority,
+    interactions: interactions,
     onAlbumDeleted: onAlbumDeleted,
   );
   realtimeService.stream.listen(realtimeRouter.handle);
@@ -658,6 +715,7 @@ void main() async {
     identityTrust: identityTrust,
     identityPins: identityPinStore,
     rotationRecovery: rotationRecovery,
+    interactions: interactions,
   );
   final backupApi = HttpBackupApi(apiClient);
   final backupWriter = BackupWriter(
@@ -700,6 +758,7 @@ void main() async {
       (name: 'realtime', run: realtimeService.terminate),
       (name: 'uploads', run: uploadQueue.shutdown),
       (name: 'avatar sync', run: avatarPublisher.stop),
+      (name: 'interactions', run: interactions.stop),
       (name: 'prepared photo', run: () async => mediaPreparer.wipeMemory()),
       (name: 'album cleanup', run: albumCleanup.shutdown),
       (name: 'covers', run: shelfCovers.shutdown),
@@ -719,6 +778,7 @@ void main() async {
       (name: 'outbox', run: uploadOutbox.clearAll),
       (name: 'activity sync', run: activitySync.stop),
       (name: 'activity', run: activityStore.clearAll),
+      (name: 'comments and hearts', run: interactionStore.clearAll),
       (
         name: 'listings',
         run: () async {
@@ -782,6 +842,8 @@ void main() async {
     restoreHold.run(albumCleanup.drain);
     restoreHold.run(adminHandover.resume);
     restoreHold.run(realtimeRouter.catchUpAfterReconnect);
+    restoreHold.run(appState.refreshSummaryOnReturn);
+    interactions.reconnected();
   });
 
   final resumeMoved = await SessionMovedMark.isSet();
@@ -814,6 +876,7 @@ void main() async {
         Provider<AvatarPublisher>.value(value: avatarPublisher),
         Provider<IdentityTrust>.value(value: identityTrust),
         Provider<IdentityPinStore>.value(value: identityPinStore),
+        Provider<AlbumAuthority>.value(value: albumAuthority),
         Provider<InviteInitiator>.value(value: inviteInitiator),
         Provider<MediaCacheManager>.value(value: mediaCacheManager),
         Provider<MediaSealedCache>.value(value: mediaSealedCache),
@@ -831,6 +894,7 @@ void main() async {
         Provider<ActivityFeed>.value(value: activityStore),
         Provider<ActivityStore>.value(value: activityStore),
         Provider<ActivitySync>.value(value: activitySync),
+        Provider<Interactions>.value(value: interactions),
         ChangeNotifierProvider<ShelfViewPreference>.value(value: shelfView),
         Provider<TerminalWipe>.value(value: terminalWipe),
         Provider<AccountOwnerStore>.value(value: accountOwner),
@@ -841,6 +905,13 @@ void main() async {
       child: MiuchioApp(
         mediaCacheManager: mediaCacheManager,
         shelfCovers: shelfCovers,
+        onPaused: interactions.paused,
+        onResumed: () {
+          interactions.resumed();
+          if (appState.userId != null) {
+            restoreHold.run(appState.refreshSummaryOnReturn);
+          }
+        },
         resumeDeletion: pendingDeletion == null ? null : accountDeletion,
         resumeMoved: resumeMoved,
       ),

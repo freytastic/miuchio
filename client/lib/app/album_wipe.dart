@@ -12,6 +12,7 @@ import 'package:miuchio/data/storage/name_cache.dart';
 import 'package:miuchio/data/storage/own_avatar_store.dart';
 import 'package:miuchio/data/storage/safety_store.dart';
 import 'package:miuchio/data/upload/upload_outbox.dart';
+import 'package:miuchio/domain/interactions/interactions.dart';
 import 'package:miuchio/e2ee/album_keys.dart';
 import 'package:miuchio/e2ee/identity_trust.dart';
 import 'package:miuchio/e2ee/rotation_recovery.dart';
@@ -41,6 +42,7 @@ class AlbumWipe {
   final IdentityTrust identityTrust;
   final IdentityPinStore identityPins;
   final RotationRecoveryScheduler rotationRecovery;
+  final Interactions interactions;
 
   AlbumWipe({
     required this.uploadQueue,
@@ -60,12 +62,14 @@ class AlbumWipe {
     required this.identityTrust,
     required this.identityPins,
     required this.rotationRecovery,
+    required this.interactions,
   });
 
   Future<void> call(Uint8List albumId) async {
     final albumStr = uuidFromBytes(albumId);
     appState.beginRemoval(albumStr);
     final picks = await uploadQueue.forgetAlbum(albumStr);
+    await interactions.forgetAlbum(albumStr);
     await shelfCovers.forget(albumStr);
     await mediaCache.clearAlbum(albumStr);
     await seenStore.forget(albumStr);
@@ -99,6 +103,7 @@ class AlbumWipe {
       if (identityPins.holdsAlbum(hexAlbumId(albumId))) 'pins',
       if (seenStore.holdsAlbum(albumStr)) 'seen state',
       if (safetyStore.holdsAlbum(albumStr)) 'album gate',
+      if (await interactions.holdsAlbum(albumStr)) 'comments and hearts',
     ];
     if (left.isNotEmpty) {
       throw StateError('album data left behind: ${left.join(', ')}');

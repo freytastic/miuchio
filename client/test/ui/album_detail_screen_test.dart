@@ -82,7 +82,10 @@ Never _unused() => throw UnimplementedError();
 
 // The person sheet reads it before any action is picked
 final _idleRemoval = MemberRemovalCoordinator(
-  revoke: (_, __, {deleteMedia = false}) async => _unused(),
+  revoke: (_, __,
+          {required generation, required removeInteractions}) async =>
+      _unused(),
+  leave: (_, __, ___) async => _unused(),
   activeTokens: (_) async => _unused(),
   currentEpoch: (_) async => _unused(),
   rotate: (_, __, ___) async => _unused(),
@@ -493,7 +496,10 @@ void main() {
     // Leaving decodes the token, so it has to be real base64
     final bob = base64.encode(List<int>.filled(32, 0xB0));
     final removal = MemberRemovalCoordinator(
-      revoke: (_, __, {deleteMedia = false}) async => true,
+      revoke: (_, __,
+              {required generation, required removeInteractions}) async =>
+          _unused(),
+      leave: (_, __, ___) async => true,
       activeTokens: (_) async => _unused(),
       currentEpoch: (_) async => _unused(),
       rotate: (_, __, ___) async => _unused(),

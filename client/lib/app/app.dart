@@ -73,6 +73,8 @@ void showApiError(ApiError err) {
 class MiuchioApp extends StatefulWidget {
   final MediaCacheManager mediaCacheManager;
   final ShelfCoversImpl shelfCovers;
+  final VoidCallback? onPaused;
+  final VoidCallback? onResumed;
   // Set when an earlier run confirmed a deletion it never saw finish
   final AccountDeletion? resumeDeletion;
   // Set when an earlier run learned its account moved and may not have
@@ -82,6 +84,8 @@ class MiuchioApp extends StatefulWidget {
     super.key,
     required this.mediaCacheManager,
     required this.shelfCovers,
+    this.onPaused,
+    this.onResumed,
     this.resumeDeletion,
     this.resumeMoved = false,
   });
@@ -127,14 +131,18 @@ class _MiuchioAppState extends State<MiuchioApp> with WidgetsBindingObserver {
         state == AppLifecycleState.detached) {
       widget.mediaCacheManager.onAppPaused();
       widget.shelfCovers.suspend();
+      widget.onPaused?.call();
       unawaited(DebugLog.flush());
     } else if (state == AppLifecycleState.resumed) {
       widget.shelfCovers.resume();
       unawaited(UpdateGate.check());
       // Refresh proactively because an expired session cannot be renewed
-      unawaited(SessionRefresher().renewIfDue().catchError(
-            (_) => null,
-          ));
+      unawaited(SessionRefresher()
+          .renewIfDue()
+          .catchError((_) => null)
+          .whenComplete(() {
+        if (mounted) widget.onResumed?.call();
+      }));
     }
   }
 
