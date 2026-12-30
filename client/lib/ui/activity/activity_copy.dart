@@ -95,6 +95,16 @@ LineCopy lineFor(ActivityEvent e, ActivityNames names) {
         where: 'No longer on your shelf',
       ),
     RemovalRequested() => requestLine([e], names),
+    PhotoHearted() => LineCopy(
+        lead: names.memberName(e.albumId, e.author),
+        rest: ' hearted your photo',
+        where: where,
+      ),
+    PhotoCommented() => LineCopy(
+        lead: names.memberName(e.albumId, e.author),
+        rest: e.onMine ? ' left a note on your photo' : ' also left a note',
+        where: where,
+      ),
     PhotosRemovedByOwner() => LineCopy(
         lead: 'The owner',
         rest: e.count == 1

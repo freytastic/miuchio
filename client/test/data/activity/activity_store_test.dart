@@ -58,6 +58,34 @@ void main() {
     expect(rows.single.seen, isFalse);
   });
 
+  test('a row waits for its time, then moves to it for good', () async {
+    final early = at.subtract(const Duration(hours: 5));
+    await store.record([
+      photos('added:1', when: at.subtract(const Duration(hours: 1))),
+      MemberJoined(
+        id: 'joined:1',
+        albumId: 'album-1',
+        at: at,
+        memberToken: 'noor',
+        sealedAt: (of: 'noor', wire: Uint8List.fromList([1, 2, 3])),
+      ),
+    ]);
+
+    await store.settleTimes((e) async => null);
+    final waiting = (await store.read()).first.event;
+    expect(waiting.exact, isFalse);
+    expect(waiting.sealedAt!.of, 'noor');
+    expect(waiting.sealedAt!.wire, [1, 2, 3]);
+
+    await store.settleTimes((e) async => e.timed(early));
+    final rows = await store.read();
+    expect([for (final r in rows) r.event.id], ['added:1', 'joined:1']);
+    expect(rows.last.event.at, early);
+    expect(rows.last.event.exact, isTrue);
+
+    await store.settleTimes((e) async => fail('nothing waits'));
+  });
+
   test('preview records survive the seal', () async {
     final rec = MediaRecord(
       id: 'm1',

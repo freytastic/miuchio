@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:miuchio/data/models/album_model.dart';
+import 'package:miuchio/diagnostics/debug_log.dart';
+import 'package:miuchio/diagnostics/trace.dart';
 
 // Serializes authoritative shelf comparisons and coalesces realtime bursts
 class ActivitySync {
@@ -46,16 +48,19 @@ class ActivitySync {
     _timer = Timer(_quiet, () => unawaited(flush()));
   }
 
-  // Track pin alarms so Activity reads and terminal wipe wait for their writes
-  // They need no listing because they originate from this phone's pins
+  // Track writes from outside a comparison, pin alarms and hearts and comments,
+  // so Activity reads and terminal wipe wait for them. They need no listing
   Future<void> alarm(Future<void> Function() write) async {
     if (_stopped) return;
-    final f = write().catchError((_) {});
+    final f = write().catchError((Object e) {
+      DebugLog.record(DebugEvent.activityFailed, reason: Trace.reasonOf(e));
+    });
     _alarms.add(f);
     try {
       await f;
     } finally {
       _alarms.remove(f);
+      if (!_changes.isClosed) _changes.add(null);
     }
   }
 
@@ -99,8 +104,9 @@ class ActivitySync {
           await _observe(List.unmodifiable(_current()));
           await _afterEach();
           _changes.add(null);
-        } catch (_) {
+        } catch (e) {
           // Activity is a record of what happened, never a reason to fail
+          DebugLog.record(DebugEvent.activityFailed, reason: Trace.reasonOf(e));
         }
       } while (_again);
     } finally {
