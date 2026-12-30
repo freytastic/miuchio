@@ -1,14 +1,17 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:miuchio/domain/account/leave_choice.dart';
+
 import 'epoch_rotator.dart';
 
 // Revoke must commit before rotation so wraps target only the remaining set
 
-// deleteMedia only counts when leaving, a removal follows the target's setting
 typedef RevokeMemberFn = Future<bool> Function(
     Uint8List albumId, Uint8List memberToken,
-    {bool deleteMedia});
+    {required int generation, required bool removeInteractions});
+typedef LeaveAlbumFn = Future<bool> Function(
+    Uint8List albumId, Uint8List selfToken, LeaveChoice choice);
 typedef ActiveTokensFn = Future<List<Uint8List>> Function(Uint8List albumId);
 typedef CurrentEpochFn = Future<int> Function(Uint8List albumId);
 typedef RotateFn = Future<void> Function(
@@ -29,6 +32,7 @@ class MemberRemovalException implements Exception {
 
 class MemberRemovalCoordinator {
   final RevokeMemberFn _revoke;
+  final LeaveAlbumFn _leave;
   final ActiveTokensFn _activeTokens;
   final CurrentEpochFn _currentEpoch;
   final RotateFn _rotate;
@@ -42,6 +46,7 @@ class MemberRemovalCoordinator {
 
   MemberRemovalCoordinator({
     required RevokeMemberFn revoke,
+    required LeaveAlbumFn leave,
     required ActiveTokensFn activeTokens,
     required CurrentEpochFn currentEpoch,
     required RotateFn rotate,
@@ -50,6 +55,7 @@ class MemberRemovalCoordinator {
     required WipeLocalAlbumFn wipeLocalAlbum,
     required IsRotationRequiredFn isRotationRequired,
   })  : _revoke = revoke,
+        _leave = leave,
         _activeTokens = activeTokens,
         _currentEpoch = currentEpoch,
         _rotate = rotate,
@@ -59,8 +65,10 @@ class MemberRemovalCoordinator {
         _isRotationRequired = isRotationRequired;
 
   // Revoke first so the recovery rotation excludes the removed member
-  Future<void> kick(Uint8List albumId, Uint8List memberToken) async {
-    if (!await _revoke(albumId, memberToken)) {
+  Future<void> kick(Uint8List albumId, Uint8List memberToken,
+      {required int generation, bool removeInteractions = false}) async {
+    if (!await _revoke(albumId, memberToken,
+        generation: generation, removeInteractions: removeInteractions)) {
       throw const MemberRemovalException('revoke failed');
     }
     await recoverIfPending(albumId);
@@ -68,9 +76,9 @@ class MemberRemovalCoordinator {
   }
 
   // The leaver wipes locally and leaves recovery rotation to the admin
-  Future<void> leave(Uint8List albumId, Uint8List selfToken,
-      {bool deleteMedia = false}) async {
-    if (!await _revoke(albumId, selfToken, deleteMedia: deleteMedia)) {
+  Future<void> leave(
+      Uint8List albumId, Uint8List selfToken, LeaveChoice choice) async {
+    if (!await _leave(albumId, selfToken, choice)) {
       throw const MemberRemovalException('revoke failed');
     }
     await _wipeLocalAlbum(albumId);

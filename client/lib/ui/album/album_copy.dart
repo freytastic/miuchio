@@ -1,3 +1,5 @@
+import 'package:miuchio/domain/account/leave_choice.dart';
+
 abstract final class AlbumCopy {
   static const back = 'Back to albums';
 
@@ -111,6 +113,8 @@ abstract final class AlbumCopy {
   static const firstPhoto = 'Add the first photo';
   static const anyoneAdds = 'Everyone in this album can add photos.';
   static const inviteSomeone = 'Invite someone';
+  static String batchLimit(int most) =>
+      'You can add up to $most photos at a time.';
 
   static const infoTitle = 'Album info';
   static const infoCreated = 'Created';
@@ -136,7 +140,6 @@ abstract final class AlbumCopy {
 
   static const delete = 'Delete';
   static const details = 'Details';
-  static const open = 'Open';
   static const deleteCancel = 'Keep';
   static const deleteFailed = "Couldn't delete that photo.";
   static const deletingPhoto = 'Deleting the photo for everyone';
@@ -192,17 +195,38 @@ abstract final class AlbumCopy {
   static String yourPhotos(int n) => n == 1 ? 'Your photo' : 'Your $n photos';
   static const keepInAlbum = 'Keep in album';
   static const deleteForAll = 'Delete for all';
-  static const leaveDeletes = 'Everyone loses these photos from the album. '
-      'Copies saved on phones stay there.';
+  static const leaveDeletes = 'Everyone loses these photos and everything on '
+      'them. Copies saved on phones stay there.';
   static const leaveKeeps = 'Your photos stay visible to everyone and still '
       'count toward your storage.';
   static const stay = 'Stay';
-  static const blockLeaveDelete = 'Block, leave & delete photos';
+  static const yourTalk = 'Your comments and hearts';
+  static const talkDeletes = 'They disappear for everyone, on every photo in '
+      'this album.';
+  static String talkKeeps({required bool photosGo}) =>
+      '${photosGo ? 'The ones on other photos' : 'They'} stay under “Former '
+      'member”. You can’t remove them once you’ve left.';
+  static String blockLeaveDelete(String what) => 'Block, leave & delete $what';
   static const blockAndLeave = 'Block and leave';
-  static const leaveAndDelete = 'Leave & delete photos';
+  static String leaveAndDelete(String what) => 'Leave & delete $what';
+  // Null when nothing of yours goes with you
+  static String? goingToo({required bool photos, required bool talk}) =>
+      switch ((photos, talk)) {
+        (true, true) => 'all',
+        (true, false) => 'photos',
+        (false, true) => 'comments',
+        _ => null,
+      };
   static const transferAndLeave = 'Transfer and leave';
   static const left = 'You left the album';
-  static const leftDeleted = 'Left and deleted your photos';
+  static String leftDeleted(LeaveChoice gone) => switch (gone) {
+        LeaveChoice(photos: true, interactions: true) =>
+          'Left and deleted what you added',
+        LeaveChoice(photos: true) => 'Left and deleted your photos',
+        LeaveChoice(interactions: true) =>
+          'Left and deleted your comments and hearts',
+        _ => left,
+      };
   static String nowOwner(String name) => '$name is now the owner';
 
   static const deleteAlbum = 'Delete album';
@@ -225,7 +249,10 @@ abstract final class AlbumCopy {
       '“$title” will disappear from $name’s phone. They’ll need a new invite '
       'to come back.';
   static String theirSettings(String name) =>
-      '$name’s settings decide whether their photos stay.';
+      '$name’s settings decide whether their photos, comments and hearts stay.';
+  static const alsoTalk = 'Also delete all their comments and hearts';
+  static const alsoTalkNote = 'Everything they wrote or hearted in this album '
+      'goes, past stays included. Their photos follow their own setting.';
   static String removeName(String name) => 'Remove $name';
   static const member = 'Member';
   static String photoCount(int n) => n == 1 ? '1 photo' : '$n photos';

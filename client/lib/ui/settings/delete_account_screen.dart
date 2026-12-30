@@ -1,10 +1,14 @@
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:miuchio/data/models/album_model.dart';
 import 'package:miuchio/data/models/album_summary.dart';
 import 'package:miuchio/domain/account/account_deletion.dart';
+import 'package:miuchio/domain/account/leave_choice.dart';
 import 'package:miuchio/ui/providers/app_state.dart';
 import 'package:miuchio/ui/screens/account_deletion_screen.dart';
+import 'package:miuchio/ui/settings/keep_or_delete.dart';
+import 'package:miuchio/ui/settings/settings_copy.dart';
 import 'package:miuchio/ui/settings/settings_page.dart';
 import 'package:miuchio/ui/shelf/album_print.dart';
 import 'package:miuchio/ui/shelf/shelf_data.dart';
@@ -30,6 +34,7 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
   bool _changed = false;
   bool _deleting = false;
   final Set<String> _ticked = {};
+  LeaveChoice _choice = LeaveChoice.everything;
 
   @override
   void initState() {
@@ -50,6 +55,7 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
           .planFor(state.userId, _stamp(state.albums));
       if (!mounted) return;
       setState(() {
+        if (!_sameStaying(_plan, plan)) _choice = LeaveChoice.everything;
         _plan = plan;
         _ticked.retainWhere((id) => plan.shared.any((a) => a.albumId == id));
       });
@@ -57,6 +63,12 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
       if (mounted) setState(() => _failed = _plan == null);
     }
   }
+
+  // Keeping was agreed to for these albums only
+  static bool _sameStaying(DeletionPlan? a, DeletionPlan b) =>
+      a != null &&
+      setEquals({for (final x in a.left) x.albumId},
+          {for (final x in b.left) x.albumId});
 
   bool get _ready {
     final plan = _plan;
@@ -72,8 +84,8 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
     setState(() => _deleting = true);
     // The deletion screen owns the outcome from here, including a lost response
     final result = await rootNav.push<DeletionResult>(MaterialPageRoute(
-      builder: (_) =>
-          AccountDeletionScreen(deletion: widget.deletion, plan: plan),
+      builder: (_) => AccountDeletionScreen(
+          deletion: widget.deletion, plan: plan, choice: _choice),
     ));
     if (!mounted) return;
     setState(() => _deleting = false);
@@ -109,8 +121,8 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
           (Icons.logout_rounded, 'You leave every album someone else made.'),
           (
             Icons.photo_outlined,
-            'The photos you added there are deleted. Albums you already left '
-                'keep the ones you chose to keep.'
+            'You choose what happens to what you added there. Albums you '
+                'already left keep what you chose then.'
           ),
           (
             Icons.smartphone_outlined,
@@ -164,6 +176,23 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
               }),
             ),
         ],
+        if (plan != null && plan.solo.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 16),
+            child: Text(
+                SettingsCopy.going(plan.solo.length + plan.shared.length),
+                style: Warm.pageSoft),
+          ),
+        if (plan != null && plan.left.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 24),
+            child: DeletionChoices(
+              staying: plan.left.length,
+              choice: _choice,
+              onChanged:
+                  _deleting ? (_) {} : (c) => setState(() => _choice = c),
+            ),
+          ),
         const SizedBox(height: 36),
         _HoldToDelete(
           enabled: _ready,

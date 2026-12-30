@@ -13,18 +13,19 @@ Future<bool> deletePhoto({
   required String albumId,
   required MediaRecord record,
 }) async {
-  app.hideMedia(albumId, record.id);
+  final upload = record.uploadId;
+  app.hideMedia(albumId, record.id, upload);
   try {
     // Refused if the id now holds another upload than the one shown
-    await media.deleteMedia(albumId, record.id, upload: record.uploadId);
+    await media.deleteMedia(albumId, record.id, upload: upload);
   } catch (_) {
-    app.unhideMedia(albumId, record.id);
+    app.unhideMedia(albumId, record.id, upload);
     return false;
   }
-  app.confirmMediaDeleted(albumId, record.id);
+  app.confirmMediaDeleted(albumId, record.id, upload);
   // A missed realtime event must not bring it back on an offline restart
   try {
-    await cache?.markDeleted(albumId, record.id);
+    await cache?.markDeleted(albumId, record.id, upload);
   } catch (_) {}
   return true;
 }

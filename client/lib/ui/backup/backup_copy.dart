@@ -135,7 +135,7 @@ abstract class BackupCopy {
   static const String startOverChanged =
       'Your albums changed. Check them again.';
   static const String deletedForGood = 'DELETED FOR GOOD';
-  static const String lostAlbums = 'Your albums and photos';
+  static const String lostAlbums = 'Albums you own and their photos';
   static String lostShared(int n) => n == 1
       ? '1 shared album, for everyone in it'
       : '$n shared albums, for everyone in them';

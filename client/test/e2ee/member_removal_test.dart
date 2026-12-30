@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:miuchio/domain/account/leave_choice.dart';
 import 'package:miuchio/e2ee/epoch_rotator.dart';
 import 'package:miuchio/e2ee/expected_ik_resolver.dart';
 import 'package:miuchio/e2ee/member_removal.dart';
@@ -36,10 +37,15 @@ class _Ports {
       Uint8List.fromList(List<int>.filled(32, token[0] | 0x80));
 
   MemberRemovalCoordinator build() => MemberRemovalCoordinator(
-        revoke: (album, token, {deleteMedia = false}) async {
+        revoke: (album, token,
+            {required generation, required removeInteractions}) async {
           calls.add('revoke');
           revokedToken = token;
           if (revokeResult) pending = true;
+          return revokeResult;
+        },
+        leave: (album, token, choice) async {
+          calls.add('leave');
           return revokeResult;
         },
         activeTokens: (album) async {
@@ -91,7 +97,7 @@ void main() {
         ..current = 4;
       final target = _tok(9);
 
-      await p.build().kick(_album(), target);
+      await p.build().kick(_album(), target, generation: 1);
 
       // revoke MUST precede rotate (the server drift-check needs the removed
       // member out of the active set before the rotation is accepted)
@@ -118,7 +124,7 @@ void main() {
     test('does not rotate when the revoke fails', () async {
       final p = _Ports()..revokeResult = false;
       await expectLater(
-        p.build().kick(_album(), _tok(9)),
+        p.build().kick(_album(), _tok(9), generation: 1),
         throwsA(isA<MemberRemovalException>()),
       );
       expect(p.calls, ['revoke']);
@@ -129,7 +135,7 @@ void main() {
         ..active = [_tok(1), _tok(2)]
         ..current = 4;
 
-      await p.build().kick(_album(), _tok(9));
+      await p.build().kick(_album(), _tok(9), generation: 1);
 
       final recips = p.rotatedRecipients!;
       expect(recips.map((r) => r.memberToken).toList(), [_tok(1), _tok(2)]);
@@ -146,7 +152,7 @@ void main() {
         ..expectedIkThrows = true;
 
       await expectLater(
-        p.build().kick(_album(), _tok(9)),
+        p.build().kick(_album(), _tok(9), generation: 1),
         throwsA(isA<MissingIdentityPinException>()),
       );
       // resolver was reached, but no MK was ever minted or shipped
@@ -170,7 +176,7 @@ void main() {
       p.pending = true;
       final background = coord.recoverIfPending(_album());
       await Future<void>.delayed(Duration.zero);
-      final kick = coord.kick(_album(), _tok(9));
+      final kick = coord.kick(_album(), _tok(9), generation: 1);
       await Future<void>.delayed(Duration.zero);
       // The kick's rotation waits behind the one in flight
       expect(p.rotations, 1);
@@ -187,8 +193,8 @@ void main() {
   group('leave', () {
     test('revokes then wipes local album data, without rotating', () async {
       final p = _Ports();
-      await p.build().leave(_album(), _tok(7));
-      expect(p.calls, ['revoke', 'wipeLocalAlbum']);
+      await p.build().leave(_album(), _tok(7), const LeaveChoice());
+      expect(p.calls, ['leave', 'wipeLocalAlbum']);
       expect(p.wiped, isTrue);
       expect(p.rotatedEpoch, isNull);
     });
@@ -196,10 +202,10 @@ void main() {
     test('does not wipe when the revoke fails', () async {
       final p = _Ports()..revokeResult = false;
       await expectLater(
-        p.build().leave(_album(), _tok(7)),
+        p.build().leave(_album(), _tok(7), const LeaveChoice()),
         throwsA(isA<MemberRemovalException>()),
       );
-      expect(p.calls, ['revoke']);
+      expect(p.calls, ['leave']);
       expect(p.wiped, isFalse);
     });
   });

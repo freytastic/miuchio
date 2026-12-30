@@ -6,12 +6,14 @@ import 'package:miuchio/data/api/account_api.dart';
 import 'package:miuchio/data/api/api_error.dart';
 import 'package:miuchio/data/storage/deletion_marker.dart';
 import 'package:miuchio/domain/account/account_deletion.dart';
+import 'package:miuchio/domain/account/leave_choice.dart';
 
 ApiError _err(String code) =>
     ApiError(code: code, message: '', httpStatus: 409);
 
 class _World implements AccountDeletionApi, DeletionMarkerStore {
   final log = <String>[];
+  final choices = <LeaveChoice>[];
   PendingDeletion? marker;
   // Each request pops the next outcome, null means accepted
   final requestOutcomes = <Object?>[];
@@ -38,8 +40,10 @@ class _World implements AccountDeletionApi, DeletionMarkerStore {
       ];
 
   @override
-  Future<void> request(List<String> sharedAlbumIds, String receipt) async {
+  Future<void> request(
+      List<String> sharedAlbumIds, LeaveChoice choice, String receipt) async {
     log.add('request');
+    choices.add(choice);
     expect(marker?.receipt, receipt, reason: 'the marker must precede it');
     final outcome =
         requestOutcomes.isEmpty ? null : requestOutcomes.removeAt(0);
@@ -206,6 +210,16 @@ void main() {
     expect(w.marker, isNull);
   });
 
+  test('what was kept is asked for again exactly as it was chosen', () async {
+    final w = _World()
+      ..requestOutcomes.addAll([const SocketException('down'), _err('E_AUTH')]);
+    const keep = LeaveChoice(photos: true);
+    final d = w.deletion();
+    await d.confirm(await d.plan(), choice: keep);
+    await d.continueDeleting();
+    expect(w.choices, [keep, keep, keep]);
+  });
+
   test('keeping the account bars the receipt before forgetting it', () async {
     final w = _World()
       ..marker = const PendingDeletion(
@@ -283,11 +297,19 @@ void main() {
     final store = DeletionMarkerFile(File('${dir.path}/$kDeletionMarkerName'));
     expect(await store.read(), isNull);
     await store.write(const PendingDeletion(
-        receipt: 'abc', sharedAlbumIds: ['a1'], accepted: true));
+        receipt: 'abc',
+        sharedAlbumIds: ['a1'],
+        choice: LeaveChoice(photos: true),
+        accepted: true));
     final back = await store.read();
     expect(back?.receipt, 'abc');
     expect(back?.sharedAlbumIds, ['a1']);
     expect(back?.accepted, isTrue);
+    expect(back?.choice, const LeaveChoice(photos: true));
+    final older = back!.toJson()
+      ..remove('delete_media')
+      ..remove('delete_interactions');
+    expect(PendingDeletion.tryParse(older)?.choice, LeaveChoice.everything);
     expect(File('${dir.path}/$kDeletionMarkerName.tmp').existsSync(), isFalse);
     await store.clear();
     expect(await store.read(), isNull);

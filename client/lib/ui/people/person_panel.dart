@@ -15,6 +15,7 @@ enum PersonPick {
   security,
   owner,
   remove,
+  removeWithTalk,
   block,
   blockAndRemove,
   blockAndLeave,
@@ -35,6 +36,7 @@ Future<PersonPick?> showPersonPanel(
   required TrustState? trust,
   required List<Widget> photos,
   required int photoCount,
+  required bool talk,
 }) =>
     showPanel<PersonPick>(
       context,
@@ -50,6 +52,7 @@ Future<PersonPick?> showPersonPanel(
         trust: trust,
         photos: photos,
         photoCount: photoCount,
+        talk: talk,
       ),
     );
 
@@ -69,6 +72,8 @@ class _PersonPanel extends StatefulWidget {
   final TrustState? trust;
   final List<Widget> photos;
   final int photoCount;
+  // Whether this album has comments and hearts
+  final bool talk;
 
   const _PersonPanel({
     required this.album,
@@ -82,6 +87,7 @@ class _PersonPanel extends StatefulWidget {
     required this.trust,
     required this.photos,
     required this.photoCount,
+    required this.talk,
   });
 
   @override
@@ -284,6 +290,13 @@ class _PersonPanelState extends State<_PersonPanel> {
               ),
             ]),
           ),
+          if (widget.talk)
+            _choice(
+              key: const Key('person-remove-talk'),
+              label: AlbumCopy.alsoTalk,
+              note: _also ? AlbumCopy.alsoTalkNote : null,
+              narrow: narrow,
+            ),
         ],
         _Actions(
           narrow: narrow,
@@ -291,11 +304,63 @@ class _PersonPanelState extends State<_PersonPanel> {
           main: owner ? AlbumCopy.makeOwner : AlbumCopy.removeName(name),
           mainKey:
               Key(owner ? 'person-owner-confirm' : 'person-remove-confirm'),
-          onMain: () => _pick(owner ? PersonPick.owner : PersonPick.remove),
+          onMain: () => _pick(owner
+              ? PersonPick.owner
+              : _also
+                  ? PersonPick.removeWithTalk
+                  : PersonPick.remove),
         ),
       ],
     );
   }
+
+  // The one optional extra a step can switch on
+  Widget _choice(
+          {Key? key,
+          required String label,
+          required String? note,
+          required bool narrow}) =>
+      Container(
+        margin: const EdgeInsets.only(top: 20),
+        padding: EdgeInsets.fromLTRB(16, 7, 16, note == null ? 7 : 16),
+        decoration: BoxDecoration(
+          color: Warm.axWash,
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Semantics(
+              toggled: _also,
+              child: GestureDetector(
+                key: key,
+                behavior: HitTestBehavior.opaque,
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  setState(() => _also = !_also);
+                },
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 44),
+                  child: Row(children: [
+                    Expanded(
+                      child: Text(label,
+                          textAlign: TextAlign.left,
+                          style: Warm.axChoice
+                              .copyWith(fontSize: narrow ? 14 : 15)),
+                    ),
+                    const SizedBox(width: 10),
+                    _Toggle(on: _also),
+                  ]),
+                ),
+              ),
+            ),
+            if (note != null)
+              Text(note,
+                  textAlign: TextAlign.left,
+                  style: Warm.axBody.copyWith(fontSize: 13)),
+          ],
+        ),
+      );
 
   Widget _block(bool narrow) {
     final name = widget.name;
@@ -322,54 +387,15 @@ class _PersonPanelState extends State<_PersonPanel> {
         ),
         _title(SafetyCopy.blockTitle(name)),
         _copy(SafetyCopy.blockAsk(name)),
-        Container(
-          margin: const EdgeInsets.only(top: 20),
-          padding: const EdgeInsets.fromLTRB(16, 7, 16, 16),
-          decoration: BoxDecoration(
-            color: Warm.axWash,
-            borderRadius: BorderRadius.circular(20),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Semantics(
-                toggled: _also,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () {
-                    HapticFeedback.selectionClick();
-                    setState(() => _also = !_also);
-                  },
-                  child: SizedBox(
-                    height: 44,
-                    child: Row(children: [
-                      Expanded(
-                        child: Text(
-                            admin
-                                ? SafetyCopy.alsoRemove(name)
-                                : SafetyCopy.alsoLeave,
-                            textAlign: TextAlign.left,
-                            style: Warm.axChoice
-                                .copyWith(fontSize: narrow ? 14 : 15)),
-                      ),
-                      const SizedBox(width: 10),
-                      _Toggle(on: _also),
-                    ]),
-                  ),
-                ),
-              ),
-              Text(
-                _also
-                    ? admin
-                        ? '${SafetyCopy.loseAccess(name)} '
-                            '${AlbumCopy.theirSettings(name)}'
-                        : SafetyCopy.chooseBeforeLeave
-                    : SafetyCopy.bothStay(widget.albumTitle),
-                textAlign: TextAlign.left,
-                style: Warm.axBody.copyWith(fontSize: 13),
-              ),
-            ],
-          ),
+        _choice(
+          label: admin ? SafetyCopy.alsoRemove(name) : SafetyCopy.alsoLeave,
+          note: _also
+              ? admin
+                  ? '${SafetyCopy.loseAccess(name)} '
+                      '${AlbumCopy.theirSettings(name)}'
+                  : SafetyCopy.chooseBeforeLeave
+              : SafetyCopy.bothStay(widget.albumTitle),
+          narrow: narrow,
         ),
         _Actions(
           narrow: narrow,

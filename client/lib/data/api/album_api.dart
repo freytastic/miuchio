@@ -3,6 +3,7 @@ import 'package:miuchio/data/models/album_model.dart';
 import 'package:miuchio/data/models/member_model.dart';
 import 'package:miuchio/data/api/api_client.dart';
 import 'package:miuchio/data/api/api_error.dart';
+import 'package:miuchio/domain/account/leave_choice.dart';
 import 'package:miuchio/domain/albums/album_cleanup.dart';
 
 class AlbumService {
@@ -117,15 +118,38 @@ class AlbumService {
     }
   }
 
-  // memberToken is std base64, the path needs unpadded base64url
+  // The older removal route cannot carry both choices, so a refusal or a lost
+  // answer never falls back to it
+  Future<bool> leave(String albumId, String memberToken,
+          {required int generation, required LeaveChoice choice}) =>
+      _depart(albumId, {
+        'action': 'leave',
+        'member_token': memberToken,
+        'member_generation': generation,
+        'generation': generation,
+        'delete_media': choice.photos,
+        'delete_interactions': choice.interactions,
+      });
+
+  // What the member wants kept is their setting, the owner can only add to it
   Future<bool> removeMember(String albumId, String memberToken,
-      {bool deleteMedia = false}) async {
+          {required int memberGeneration,
+          required int generation,
+          required int adminTerm,
+          bool removeInteractions = false}) =>
+      _depart(albumId, {
+        'action': 'remove',
+        'member_token': memberToken,
+        'member_generation': memberGeneration,
+        'generation': generation,
+        'admin_term': adminTerm,
+        if (removeInteractions) 'remove_all_interactions': true,
+      });
+
+  Future<bool> _depart(String albumId, Map<String, dynamic> body) async {
     try {
-      final raw = base64.decode(base64.normalize(memberToken));
-      final tokenPath = base64Url.encode(raw).replaceAll('=', '');
-      final query = deleteMedia ? '?delete_media=true' : '';
       final response =
-          await _client.delete('/albums/$albumId/members/$tokenPath$query');
+          await _client.post('/albums/$albumId/member-departures', body: body);
       return response.statusCode == 204;
     } catch (_) {
       return false;

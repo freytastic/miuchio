@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:miuchio/domain/account/account_deletion.dart';
+import 'package:miuchio/domain/account/leave_choice.dart';
 import 'package:miuchio/ui/backup/restore_prints.dart';
 import 'package:miuchio/ui/screens/account_deleted_screen.dart';
 import 'package:miuchio/ui/theme/warm_tokens.dart';
@@ -12,12 +13,14 @@ enum _Phase { working, offline, stuck, unconfirmed }
 class AccountDeletionScreen extends StatefulWidget {
   final AccountDeletion deletion;
   final DeletionPlan? plan;
+  final LeaveChoice choice;
   final WidgetBuilder? onNotAccepted;
 
   const AccountDeletionScreen({
     super.key,
     required this.deletion,
     this.plan,
+    this.choice = LeaveChoice.everything,
     this.onNotAccepted,
   });
 
@@ -33,7 +36,7 @@ class _AccountDeletionScreenState extends State<AccountDeletionScreen> {
     super.initState();
     final plan = widget.plan;
     _run(plan != null
-        ? () => widget.deletion.confirm(plan)
+        ? () => widget.deletion.confirm(plan, choice: widget.choice)
         : () async =>
             await widget.deletion.resume() ?? DeletionResult.notAccepted);
   }

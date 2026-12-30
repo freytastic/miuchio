@@ -86,12 +86,15 @@ class HttpAuthorityApi implements AuthorityApi {
 Map<String, dynamic> handoverRequest({
   required SignedHandover signed,
   required String operationId,
+  bool deleteInteractions = false,
 }) =>
     {
       'new_admin_token': base64Encode(signed.handover.newToken),
       'term': signed.handover.term,
       'mode': signed.handover.mode,
       'delete_media': signed.handover.deleteMedia,
+      if (signed.handover.mode == kHandoverLeave)
+        'delete_interactions': deleteInteractions,
       'sig': base64Encode(signed.sig),
       'operation_id': operationId,
     };

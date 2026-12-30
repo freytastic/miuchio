@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:miuchio/data/api/api_client.dart';
 import 'package:miuchio/data/api/api_error.dart';
+import 'package:miuchio/domain/account/leave_choice.dart';
 
 enum DeletionOutcome { leave, deleteAlbum, deleteShared }
 
@@ -40,7 +41,8 @@ class DeletionAlbum {
 abstract class AccountDeletionApi {
   Future<List<DeletionAlbum>> preflight();
 
-  Future<void> request(List<String> sharedAlbumIds, String receipt);
+  Future<void> request(
+      List<String> sharedAlbumIds, LeaveChoice choice, String receipt);
 
   // Receipt checks remain available after acceptance removes every session
   Future<bool> receiptAccepted(String receipt);
@@ -68,9 +70,12 @@ class HttpAccountDeletionApi implements AccountDeletionApi {
   }
 
   @override
-  Future<void> request(List<String> sharedAlbumIds, String receipt) async {
+  Future<void> request(
+      List<String> sharedAlbumIds, LeaveChoice choice, String receipt) async {
     await _client.post('/users/me/deletion', body: {
       'delete_shared_album_ids': sharedAlbumIds,
+      'delete_media': choice.photos,
+      'delete_interactions': choice.interactions,
       'receipt': receipt,
     });
   }

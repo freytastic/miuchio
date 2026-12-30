@@ -7,12 +7,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:miuchio/data/api/account_api.dart';
 import 'package:miuchio/data/models/album_model.dart';
 import 'package:miuchio/domain/account/account_deletion.dart';
+import 'package:miuchio/domain/account/leave_choice.dart';
+import 'package:miuchio/ui/album/album_copy.dart';
 import 'package:miuchio/ui/providers/app_state.dart';
 import 'package:miuchio/ui/settings/delete_account_screen.dart';
+import 'package:miuchio/ui/settings/settings_copy.dart';
 import 'package:provider/provider.dart';
 
 class _World implements AccountDeletionApi, DeletionMarkerStore {
   final log = <String>[];
+  final choices = <LeaveChoice>[];
   PendingDeletion? marker;
   bool offline = false;
   int asked = 0;
@@ -40,8 +44,11 @@ class _World implements AccountDeletionApi, DeletionMarkerStore {
   }
 
   @override
-  Future<void> request(List<String> sharedAlbumIds, String receipt) async =>
-      log.add('request $sharedAlbumIds');
+  Future<void> request(List<String> sharedAlbumIds, LeaveChoice choice,
+      String receipt) async {
+    log.add('request $sharedAlbumIds');
+    choices.add(choice);
+  }
 
   @override
   Future<bool> abandon(String receipt) async => false;
@@ -68,7 +75,14 @@ class _World implements AccountDeletionApi, DeletionMarkerStore {
       );
 }
 
+// Tall enough that the hold button is on the screen
+Future<void> _tall(WidgetTester tester) async {
+  await tester.binding.setSurfaceSize(const Size(400, 1800));
+  addTearDown(() => tester.binding.setSurfaceSize(null));
+}
+
 Future<void> _pump(WidgetTester tester, _World world) async {
+  await _tall(tester);
   await tester.pumpWidget(ChangeNotifierProvider(
     create: (_) => AppState(),
     child: MaterialApp(
@@ -118,6 +132,30 @@ void main() {
     expect(world.log, contains('request [shared]'));
   });
 
+  testWidgets('both choices start at delete and carry what was picked',
+      (tester) async {
+    final world = _World();
+    await _pump(tester, world);
+    expect(find.text(SettingsCopy.staying(1)), findsOneWidget);
+    expect(find.text(SettingsCopy.keptForGood), findsNothing);
+
+    await tester.tap(find.descendant(
+        of: find.byKey(const Key('deletion-talk')),
+        matching: find.text(AlbumCopy.keepInAlbum)));
+    await tester.pumpAndSettle();
+    expect(find.text(SettingsCopy.keptForGood), findsOneWidget);
+
+    await tester.tap(find.text('3 people'));
+    await tester.pump();
+    final held = await tester
+        .startGesture(tester.getCenter(find.text('Delete account').last));
+    for (var i = 0; i < 30; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await held.up();
+    expect(world.choices, [const LeaveChoice(photos: true)]);
+  });
+
   testWidgets('an unreachable plan offers a retry', (tester) async {
     final world = _World()..offline = true;
     await _pump(tester, world);
@@ -156,6 +194,7 @@ void main() {
 
   testWidgets('an album that turns up during the hold stops the delete',
       (tester) async {
+    await _tall(tester);
     final world = _World();
     final state = AppState();
     await world.held.planFor(null, '');
