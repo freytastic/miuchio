@@ -27,6 +27,13 @@ type Config struct {
 	// the user_id_enc AEAD subkey. Rotating it bricks every membership row
 	UserLinkKey []byte
 
+	// Seals who wrote each comment or heart and on which photo. Nil when
+	// missing or unusable, which turns only those off
+	InteractionKey []byte
+
+	// Refuses new comments and hearts while reading and deleting still work
+	InteractionWrites bool
+
 	// App store review login, off unless both are set. Both are secrets
 	// bcs together they sign in without email
 	ReviewEmail string
@@ -68,6 +75,8 @@ func Load() *Config {
 		DevMode:           devMode,
 		EmailHMACKey:      loadEmailHMACKey(devMode),
 		UserLinkKey:       loadKeyOrDevPlaceholder("MIUCHIO_USER_LINK_KEY", "miuchio-dev-userlink-placeholder-do-not-deploy", devMode),
+		InteractionKey:    loadInteractionKey(devMode),
+		InteractionWrites: loadSwitch("INTERACTION_WRITES", devMode),
 		ReviewEmail:       reviewEmail,
 		ReviewCode:        reviewCode,
 		S3Endpoint:        getEnv("S3_ENDPOINT", "http://localhost:9000"),
@@ -98,6 +107,18 @@ func loadClientIPHeader(devMode bool) string {
 		return ""
 	}
 	return header
+}
+
+func loadSwitch(key string, fallback bool) bool {
+	switch raw := getEnv(key, ""); raw {
+	case "":
+		return fallback
+	case "on", "off":
+		return raw == "on"
+	default:
+		log.Fatalf("%s must be on or off, got %q", key, raw)
+		return false
+	}
 }
 
 func loadSize(key string, fallback, unit int64) int64 {
@@ -135,6 +156,20 @@ func loadKeyOrDevPlaceholder(envKey, devSeed string, devMode bool) []byte {
 	}
 	d := sha256.Sum256([]byte(devSeed))
 	return d[:]
+}
+
+func loadInteractionKey(devMode bool) []byte {
+	const envKey = "MIUCHIO_INTERACTION_KEY"
+	raw := getEnv(envKey, "")
+	if raw == "" && devMode {
+		return loadKeyOrDevPlaceholder(envKey, "miuchio-dev-interaction-placeholder-do-not-deploy", devMode)
+	}
+	key, err := base64.StdEncoding.DecodeString(raw)
+	if err != nil || len(key) != 32 {
+		log.Printf("%s must be base64 of 32 bytes: comments and hearts stay off", envKey)
+		return nil
+	}
+	return key
 }
 
 // Resend only delivers its onboarding sender to the account owner, so it is a

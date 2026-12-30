@@ -111,6 +111,49 @@ func TooLarge(message string) *APIError {
 	return &APIError{Code: "E_TOO_LARGE", HTTPStatus: http.StatusRequestEntityTooLarge, Message: message}
 }
 
+// UploadChanged means the photo is gone or is now a different upload
+func UploadChanged(message string) *APIError {
+	return &APIError{Code: "E_UPLOAD_CHANGED", HTTPStatus: http.StatusConflict, Message: message}
+}
+
+func MembershipChanged(message string) *APIError {
+	return &APIError{Code: "E_MEMBERSHIP_CHANGED", HTTPStatus: http.StatusConflict, Message: message}
+}
+
+func OwnerChanged(message string) *APIError {
+	return &APIError{Code: "E_OWNER_CHANGED", HTTPStatus: http.StatusConflict, Message: message}
+}
+
+func MemberActive(message string) *APIError {
+	return &APIError{Code: "E_MEMBER_ACTIVE", HTTPStatus: http.StatusConflict, Message: message}
+}
+
+func InteractionReused(message string) *APIError {
+	return &APIError{Code: "E_INTERACTION_REUSED", HTTPStatus: http.StatusConflict, Message: message}
+}
+
+func InteractionDeleted(message string) *APIError {
+	return &APIError{Code: "E_INTERACTION_DELETED", HTTPStatus: http.StatusConflict, Message: message}
+}
+
+func InteractionLimit(message string) *APIError {
+	return &APIError{Code: "E_INTERACTION_LIMIT", HTTPStatus: http.StatusConflict, Message: message}
+}
+
+// CursorStale asks for a fresh snapshot before anything is sent again
+func CursorStale(message string) *APIError {
+	return &APIError{Code: "E_CURSOR_STALE", HTTPStatus: http.StatusConflict, Message: message}
+}
+
+func InteractionsUnavailable(message string) *APIError {
+	return &APIError{Code: "E_INTERACTIONS_UNAVAILABLE", HTTPStatus: http.StatusServiceUnavailable, Message: message}
+}
+
+// InteractionsPaused refuses only new ones, reading and deleting still work
+func InteractionsPaused(message string) *APIError {
+	return &APIError{Code: "E_INTERACTIONS_PAUSED", HTTPStatus: http.StatusServiceUnavailable, Message: message}
+}
+
 func StorageFull(message string) *APIError {
 	return &APIError{Code: "E_STORAGE_FULL", HTTPStatus: http.StatusConflict, Message: message}
 }
