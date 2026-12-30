@@ -23,8 +23,9 @@ var (
 )
 
 type AlbumRepository struct {
-	DB     *pgxpool.Pool
-	linker *userlink.Hasher
+	DB           *pgxpool.Pool
+	linker       *userlink.Hasher
+	interactions *InteractionVault
 }
 
 func NewAlbumRepository(db *pgxpool.Pool, linker *userlink.Hasher) *AlbumRepository {
@@ -33,6 +34,8 @@ func NewAlbumRepository(db *pgxpool.Pool, linker *userlink.Hasher) *AlbumReposit
 	}
 	return &AlbumRepository{DB: db, linker: linker}
 }
+
+func (r *AlbumRepository) SetInteractions(v *InteractionVault) { r.interactions = v }
 
 func newMemberToken() ([]byte, error) {
 	b := make([]byte, 32)
@@ -129,7 +132,7 @@ func (r *AlbumRepository) ListForUser(ctx context.Context, userID uuid.UUID) ([]
 	handle := r.linker.Hash(userID)
 	rows, err := r.DB.Query(ctx, `
 		SELECT a.id, a.name_ct, a.created_at, a.updated_at, a.media_generation,
-		       am.role, ami.member_token, am.joins,
+		       a.interaction_generation, am.role, ami.member_token, am.joins,
 		       COALESCE(stats.media_count, 0),
 		       stats.latest_activity_at,
 		       COALESCE(members.active_count, 0),
@@ -165,14 +168,18 @@ func (r *AlbumRepository) ListForUser(ctx context.Context, userID uuid.UUID) ([]
 	for rows.Next() {
 		var a model.AlbumWithMemberInfo
 		var cov coverColumns
+		var interactions int64
 		if err := rows.Scan(&a.ID, &a.NameCT, &a.CreatedAt, &a.UpdatedAt,
-			&a.Summary.MediaGeneration, &a.UserRole, &a.MemberToken, &a.Joins,
+			&a.Summary.MediaGeneration, &interactions, &a.UserRole, &a.MemberToken, &a.Joins,
 			&a.Summary.MediaCount, &a.Summary.LatestActivityAt,
 			&a.Summary.ActiveMemberCount, &a.Summary.RotationRequired,
 			&cov.id, &cov.setBy, &cov.mediaID, &cov.size, &cov.sha, &cov.keyCT); err != nil {
 			return nil, err
 		}
 		a.Cover = cov.ref()
+		if r.interactions.SetUp() {
+			a.Summary.InteractionGeneration = &interactions
+		}
 		out = append(out, a)
 		ids = append(ids, a.ID)
 	}
@@ -307,13 +314,13 @@ const MemberPreviewLimit = 10
 // Stable join order avoids ranking members by activity
 func (r *AlbumRepository) memberPreviewsFor(ctx context.Context, handle []byte, ids []uuid.UUID) (map[uuid.UUID][]model.MemberPreview, error) {
 	rows, err := r.DB.Query(ctx, `
-		SELECT p.album_id, p.member_token, p.name_ct,
+		SELECT p.album_id, p.member_token, p.name_ct, p.time_ct,
 		       av.avatar_id, av.blob_size, av.blob_sha256, av.key_ct
 		FROM albums a
 		JOIN album_member_identities ami ON ami.album_id = a.id
 		JOIN album_members am ON am.album_id = a.id AND am.member_token = ami.member_token
 		JOIN LATERAL (
-		    SELECT x.album_id, x.member_token, x.name_ct
+		    SELECT x.album_id, x.member_token, x.name_ct, x.time_ct
 		    FROM album_members x
 		    JOIN album_member_identities xi ON xi.member_token = x.member_token
 		    WHERE x.album_id = a.id AND x.revoked_at IS NULL
@@ -334,7 +341,7 @@ func (r *AlbumRepository) memberPreviewsFor(ctx context.Context, handle []byte, 
 		var albumID uuid.UUID
 		var m model.MemberPreview
 		var av avatarColumns
-		if err := rows.Scan(&albumID, &m.MemberToken, &m.NameCT,
+		if err := rows.Scan(&albumID, &m.MemberToken, &m.NameCT, &m.TimeCT,
 			&av.id, &av.size, &av.sha, &av.keyCT); err != nil {
 			return nil, err
 		}
@@ -515,15 +522,44 @@ const (
 	PreferredMedia
 )
 
+type Departure struct {
+	AlbumID     uuid.UUID
+	CallerToken []byte
+	TargetToken []byte
+	Media       DepartingMedia
+	// Nil follows the member's own setting
+	DeleteInteractions *bool
+	// The owner also clears what the member chose to keep
+	RemoveAllInteractions bool
+	// What the caller saw, rechecked under the lock. Nil on the older route
+	Expect *DepartureExpectation
+}
+
+type DepartureExpectation struct {
+	CallerGeneration int
+	TargetGeneration int
+	// Nil when leaving
+	AdminTerm *int
+}
+
 type Revocation struct {
 	Role           string
 	AlreadyRevoked bool
 	Media          MediaRemoval
 }
 
+// RevokeMemberTx serves the older removal route, where comments and hearts
+// always follow the departing member's setting
+func (r *AlbumRepository) RevokeMemberTx(ctx context.Context, albumID uuid.UUID, callerToken, targetToken []byte, media DepartingMedia) (Revocation, error) {
+	return r.DepartTx(ctx, Departure{
+		AlbumID: albumID, CallerToken: callerToken, TargetToken: targetToken, Media: media,
+	})
+}
+
 // Serializes revocation with rotation and upload reservation on the album lock
 // Caller state and the last admin guard are rechecked inside the transaction
-func (r *AlbumRepository) RevokeMemberTx(ctx context.Context, albumID uuid.UUID, callerToken, targetToken []byte, media DepartingMedia) (Revocation, error) {
+func (r *AlbumRepository) DepartTx(ctx context.Context, d Departure) (Revocation, error) {
+	albumID, callerToken, targetToken := d.AlbumID, d.CallerToken, d.TargetToken
 	tx, err := r.DB.Begin(ctx)
 	if err != nil {
 		return Revocation{}, err
@@ -560,8 +596,19 @@ func (r *AlbumRepository) RevokeMemberTx(ctx context.Context, albumID uuid.UUID,
 	if callerRole != "admin" && !bytes.Equal(callerToken, targetToken) {
 		return Revocation{}, ErrNotAlbumAdmin
 	}
+	if d.Expect != nil {
+		caller, err := activeCaller(ctx, tx, albumID, callerToken, d.Expect.CallerGeneration)
+		if err != nil {
+			return Revocation{}, err
+		}
+		if d.Expect.AdminTerm != nil {
+			if err := caller.requireOwner(d.Expect.AdminTerm); err != nil {
+				return Revocation{}, err
+			}
+		}
+	}
 
-	out, err := r.revokeLocked(ctx, tx, albumID, targetToken, media)
+	out, err := r.revokeLocked(ctx, tx, d)
 	if err != nil {
 		return Revocation{}, err
 	}
@@ -569,19 +616,24 @@ func (r *AlbumRepository) RevokeMemberTx(ctx context.Context, albumID uuid.UUID,
 }
 
 // Runs under the album lock. An already revoked target is reported, not an error
-func (r *AlbumRepository) revokeLocked(ctx context.Context, tx pgx.Tx, albumID uuid.UUID, targetToken []byte, media DepartingMedia) (Revocation, error) {
+func (r *AlbumRepository) revokeLocked(ctx context.Context, tx pgx.Tx, d Departure) (Revocation, error) {
+	albumID, targetToken := d.AlbumID, d.TargetToken
 	var role string
 	var revoked bool
+	var generation int
 	err := tx.QueryRow(ctx,
-		`SELECT role, revoked_at IS NOT NULL FROM album_members
+		`SELECT role, revoked_at IS NOT NULL, joins FROM album_members
 		 WHERE album_id = $1 AND member_token = $2`,
 		albumID, targetToken,
-	).Scan(&role, &revoked)
+	).Scan(&role, &revoked, &generation)
 	if err == pgx.ErrNoRows {
 		return Revocation{}, ErrMemberNotFound
 	}
 	if err != nil {
 		return Revocation{}, err
+	}
+	if d.Expect != nil && d.Expect.TargetGeneration != generation {
+		return Revocation{}, ErrMembershipChanged
 	}
 	if revoked {
 		return Revocation{Role: role, AlreadyRevoked: true}, nil
@@ -625,53 +677,64 @@ func (r *AlbumRepository) revokeLocked(ctx context.Context, tx pgx.Tx, albumID u
 		return Revocation{}, err
 	}
 	out := Revocation{Role: role}
-	if media == PreferredMedia {
-		if media, err = r.preferredMedia(ctx, tx, targetToken); err != nil {
+	saved, err := r.savedChoices(ctx, tx, targetToken)
+	if err != nil {
+		return Revocation{}, err
+	}
+	deleteMedia := d.Media == DeleteMedia || (d.Media == PreferredMedia && saved.deleteMedia)
+	deleteInteractions := saved.deleteInteractions
+	if d.DeleteInteractions != nil {
+		deleteInteractions = *d.DeleteInteractions
+	}
+	deleteInteractions = deleteInteractions || d.RemoveAllInteractions
+	if deleteMedia {
+		if out.Media, err = removeMedia(ctx, tx,
+			`DELETE FROM media WHERE album_id = $1 AND uploader_token = $2
+			 RETURNING id, reservation_id, storage_key, thumb_key`, albumID, targetToken,
+		); err != nil {
 			return Revocation{}, err
 		}
 	}
-	if media == DeleteMedia {
-		if out.Media, err = removeMedia(ctx, tx,
-			`DELETE FROM media WHERE album_id = $1 AND uploader_token = $2
-			 RETURNING id, storage_key, thumb_key`, albumID, targetToken,
-		); err != nil {
+	if deleteInteractions {
+		if err := eraseAuthor(ctx, tx, albumID, targetToken, generation); err != nil {
+			return Revocation{}, err
+		}
+	}
+	if deleteMedia || deleteInteractions {
+		if out.Media.InteractionGeneration, err = r.interactions.sweep(ctx, tx, albumID); err != nil {
 			return Revocation{}, err
 		}
 	}
 	return out, nil
 }
 
-// An unreadable link or a deleted account keeps the photos
-func (r *AlbumRepository) preferredMedia(ctx context.Context, tx pgx.Tx, memberToken []byte) (DepartingMedia, error) {
+type savedChoices struct{ deleteMedia, deleteInteractions bool }
+
+// An unreadable link or a deleted account keeps everything
+func (r *AlbumRepository) savedChoices(ctx context.Context, tx pgx.Tx, memberToken []byte) (savedChoices, error) {
+	var out savedChoices
 	var sealed []byte
 	err := tx.QueryRow(ctx,
 		`SELECT user_id_enc FROM album_member_identities WHERE member_token = $1`,
 		memberToken,
 	).Scan(&sealed)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return KeepMedia, nil
+		return out, nil
 	}
 	if err != nil {
-		return KeepMedia, err
+		return out, err
 	}
 	userID, err := r.linker.Open(sealed, memberToken)
 	if err != nil {
-		return KeepMedia, nil
+		return out, nil
 	}
-	var del bool
 	err = tx.QueryRow(ctx,
-		`SELECT delete_media_on_leave FROM users WHERE id = $1`, userID,
-	).Scan(&del)
+		`SELECT delete_media_on_leave, delete_interactions_on_leave FROM users WHERE id = $1`, userID,
+	).Scan(&out.deleteMedia, &out.deleteInteractions)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return KeepMedia, nil
+		return out, nil
 	}
-	if err != nil {
-		return KeepMedia, err
-	}
-	if del {
-		return DeleteMedia, nil
-	}
-	return KeepMedia, nil
+	return out, err
 }
 
 // The role is read under the album lock. A single statement would not do,

@@ -29,7 +29,11 @@ type AlbumRemoval struct {
 
 type MediaRemoval struct {
 	MediaIDs []uuid.UUID
-	Keys     []string
+	// The upload each media id named, in the same order
+	UploadIDs []uuid.UUID
+	Keys      []string
+	// Zero unless comments or hearts went too
+	InteractionGeneration int64
 }
 
 // DeleteAlbumTx removes an album and queues every object it owned in the same
@@ -108,8 +112,11 @@ func (r *MediaRepository) DeleteMedia(ctx context.Context, albumID, mediaID uuid
 
 	out, err := removeMedia(ctx, tx,
 		`DELETE FROM media WHERE id = $1 AND album_id = $2
-		 RETURNING id, storage_key, thumb_key`, mediaID, albumID)
+		 RETURNING id, reservation_id, storage_key, thumb_key`, mediaID, albumID)
 	if err != nil {
+		return MediaRemoval{}, err
+	}
+	if out.InteractionGeneration, err = r.interactions.sweep(ctx, tx, albumID); err != nil {
 		return MediaRemoval{}, err
 	}
 	return out, tx.Commit(ctx)
@@ -263,7 +270,7 @@ func removeAlbum(ctx context.Context, tx pgx.Tx, linker *userlink.Hasher, albumI
 	}
 	media, err := removeMedia(ctx, tx,
 		`DELETE FROM media WHERE album_id = $1
-		 RETURNING id, storage_key, thumb_key`, albumID)
+		 RETURNING id, reservation_id, storage_key, thumb_key`, albumID)
 	if err != nil {
 		return AlbumRemoval{}, err
 	}
@@ -285,8 +292,8 @@ func removeAlbum(ctx context.Context, tx pgx.Tx, linker *userlink.Hasher, albumI
 	return AlbumRemoval{MemberUserIDs: users, Keys: keys}, nil
 }
 
-// removeMedia runs a DELETE returning (id, storage_key, thumb_key) and queues
-// the keys before the caller commits
+// removeMedia runs a DELETE returning (id, reservation_id, storage_key,
+// thumb_key) and queues the keys before the caller commits
 func removeMedia(ctx context.Context, tx pgx.Tx, sql string, args ...any) (MediaRemoval, error) {
 	rows, err := tx.Query(ctx, sql, args...)
 	if err != nil {
@@ -294,14 +301,15 @@ func removeMedia(ctx context.Context, tx pgx.Tx, sql string, args ...any) (Media
 	}
 	var out MediaRemoval
 	for rows.Next() {
-		var id uuid.UUID
+		var id, upload uuid.UUID
 		var key string
 		var thumb *string
-		if err := rows.Scan(&id, &key, &thumb); err != nil {
+		if err := rows.Scan(&id, &upload, &key, &thumb); err != nil {
 			rows.Close()
 			return MediaRemoval{}, err
 		}
 		out.MediaIDs = append(out.MediaIDs, id)
+		out.UploadIDs = append(out.UploadIDs, upload)
 		out.Keys = append(out.Keys, cleanupKeys(key, thumb)...)
 	}
 	rows.Close()

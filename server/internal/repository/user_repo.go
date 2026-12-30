@@ -29,11 +29,11 @@ func NewUserRepository(db *pgxpool.Pool) *UserRepository {
 // The HMAC is computed in the auth service : the repo never sees the plaintext
 func (r *UserRepository) GetByEmailHMAC(ctx context.Context, hmac []byte) (*model.User, error) {
 	var user model.User
-	query := `SELECT id, email_hmac, miuchio_id, created_at, updated_at, ik_pub, lk_pub, spk_pub, spk_sig, spk_ts, deleting_at, delete_media_on_leave FROM users WHERE email_hmac = $1`
+	query := `SELECT id, email_hmac, miuchio_id, created_at, updated_at, ik_pub, lk_pub, spk_pub, spk_sig, spk_ts, deleting_at, delete_media_on_leave, delete_interactions_on_leave FROM users WHERE email_hmac = $1`
 	err := r.DB.QueryRow(ctx, query, hmac).Scan(
 		&user.ID, &user.EmailHMAC, &user.MiuchioID, &user.CreatedAt, &user.UpdatedAt,
 		&user.IKPub, &user.LKPub, &user.SPKPub, &user.SPKSig, &user.SPKTs,
-		&user.DeletingAt, &user.DeleteMediaOnLeave,
+		&user.DeletingAt, &user.DeleteMediaOnLeave, &user.DeleteInteractionsOnLeave,
 	)
 	if err == pgx.ErrNoRows {
 		return nil, ErrUserNotFound
@@ -46,11 +46,11 @@ func (r *UserRepository) GetByEmailHMAC(ctx context.Context, hmac []byte) (*mode
 
 func (r *UserRepository) GetByID(ctx context.Context, id uuid.UUID) (*model.User, error) {
 	var user model.User
-	query := `SELECT id, email_hmac, miuchio_id, created_at, updated_at, ik_pub, lk_pub, spk_pub, spk_sig, spk_ts, deleting_at, delete_media_on_leave FROM users WHERE id = $1`
+	query := `SELECT id, email_hmac, miuchio_id, created_at, updated_at, ik_pub, lk_pub, spk_pub, spk_sig, spk_ts, deleting_at, delete_media_on_leave, delete_interactions_on_leave FROM users WHERE id = $1`
 	err := r.DB.QueryRow(ctx, query, id).Scan(
 		&user.ID, &user.EmailHMAC, &user.MiuchioID, &user.CreatedAt, &user.UpdatedAt,
 		&user.IKPub, &user.LKPub, &user.SPKPub, &user.SPKSig, &user.SPKTs,
-		&user.DeletingAt, &user.DeleteMediaOnLeave,
+		&user.DeletingAt, &user.DeleteMediaOnLeave, &user.DeleteInteractionsOnLeave,
 	)
 	if err == pgx.ErrNoRows {
 		return nil, ErrUserNotFound
@@ -94,9 +94,18 @@ func (r *UserRepository) FindUserIDByMiuchioID(ctx context.Context, miuchioID st
 	return id, nil
 }
 
-func (r *UserRepository) SetDeleteMediaOnLeave(ctx context.Context, id uuid.UUID, on bool) error {
+// LeavePreferences holds only the settings being changed
+type LeavePreferences struct {
+	DeleteMedia        *bool
+	DeleteInteractions *bool
+}
+
+func (r *UserRepository) SetLeavePreferences(ctx context.Context, id uuid.UUID, p LeavePreferences) error {
 	tag, err := r.DB.Exec(ctx,
-		`UPDATE users SET delete_media_on_leave = $2 WHERE id = $1`, id, on)
+		`UPDATE users SET
+		   delete_media_on_leave = COALESCE($2, delete_media_on_leave),
+		   delete_interactions_on_leave = COALESCE($3, delete_interactions_on_leave)
+		 WHERE id = $1`, id, p.DeleteMedia, p.DeleteInteractions)
 	if err != nil {
 		return err
 	}

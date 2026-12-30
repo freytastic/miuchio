@@ -107,6 +107,7 @@ type RequestUploadInput struct {
 	ThumbSHA256    []byte // empty if no thumb
 	ThumbWrapNonce []byte // empty if no thumb
 	ThumbWrapTagCT []byte // empty if no thumb
+	TimeCT         []byte // nil from an older app
 }
 
 type RequestUploadResult struct {
@@ -173,6 +174,7 @@ func (s *MediaService) RequestUploadURL(ctx context.Context, albumID uuid.UUID, 
 		BlobSHA256:    in.BlobSHA256,
 		MediaType:     in.MediaType,
 		MimeType:      &mimePtr,
+		TimeCT:        in.TimeCT,
 	}
 
 	// Thumbnail fields produce a second object that confirmation also verifies
@@ -370,6 +372,9 @@ func (s *MediaService) ConfirmUpload(ctx context.Context, albumID, mediaID, uplo
 				rec["thumb_size"] = *row.ThumbSize
 				rec["thumb_sha256"] = base64.StdEncoding.EncodeToString(row.ThumbSHA256)
 			}
+			if row.TimeCT != nil {
+				rec["time_ct"] = base64.StdEncoding.EncodeToString(row.TimeCT)
+			}
 			if err := s.notifier.EmitToUsers(bg, ids, ws.EventMediaAdded, map[string]any{
 				"album_id":         albumID.String(),
 				"media_id":         mediaID.String(),
@@ -450,7 +455,8 @@ func (s *MediaService) DeleteMedia(ctx context.Context, albumID, mediaID uuid.UU
 		return apierr.Internal("failed to delete media").WithCause(err)
 	}
 	s.CleanupObjectKeys(ctx, removed.Keys)
-	s.EmitMediaDeleted(albumID, removed.MediaIDs)
+	s.EmitMediaDeleted(albumID, removed.MediaIDs, removed.UploadIDs)
+	emitInteractionsChanged(s.lookup, s.notifier, albumID, removed.InteractionGeneration)
 	return nil
 }
 
@@ -509,7 +515,7 @@ func (s *MediaService) emitToMember(albumID uuid.UUID, token []byte, event strin
 }
 
 // Offline members converge on their next authoritative listing
-func (s *MediaService) EmitMediaDeleted(albumID uuid.UUID, mediaIDs []uuid.UUID) {
+func (s *MediaService) EmitMediaDeleted(albumID uuid.UUID, mediaIDs, uploadIDs []uuid.UUID) {
 	if len(mediaIDs) == 0 || s.notifier == nil || s.lookup == nil {
 		return
 	}
@@ -520,14 +526,7 @@ func (s *MediaService) EmitMediaDeleted(albumID uuid.UUID, mediaIDs []uuid.UUID)
 			slog.Warn("media_deleted: lookup failed", "err", err, "album_id", albumID)
 			return
 		}
-		ids := make([]string, len(mediaIDs))
-		for i, id := range mediaIDs {
-			ids[i] = id.String()
-		}
-		if err := s.notifier.EmitToUsers(bg, members, ws.EventMediaDeleted, map[string]any{
-			"album_id":  albumID.String(),
-			"media_ids": ids,
-		}); err != nil {
+		if err := s.notifier.EmitToUsers(bg, members, ws.EventMediaDeleted, ws.MediaDeleted(albumID, mediaIDs, uploadIDs)); err != nil {
 			slog.Warn("media_deleted: emit failed", "err", err, "album_id", albumID)
 		}
 	}()
@@ -735,6 +734,9 @@ func validateUploadInput(in RequestUploadInput) error {
 	}
 	if in.EpochTag < 0 {
 		return apierr.Validation("epoch_tag must be >= 0")
+	}
+	if in.TimeCT != nil && len(in.TimeCT) != model.TimeCTLen {
+		return apierr.Validation("time_ct must be 41 bytes")
 	}
 	if in.MimeType != "" && !strings.HasPrefix(in.MimeType, "image/") && !strings.HasPrefix(in.MimeType, "video/") {
 		return apierr.Validation("mime_type must be image/* or video/*")

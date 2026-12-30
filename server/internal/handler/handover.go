@@ -22,8 +22,10 @@ type handoverReq struct {
 	Term          uint32 `json:"term"`
 	Mode          byte   `json:"mode"`
 	DeleteMedia   bool   `json:"delete_media"`
-	Sig           string `json:"sig"`
-	OperationID   string `json:"operation_id"`
+	// Absent on older apps, where the saved setting decides
+	DeleteInteractions optionalBool `json:"delete_interactions"`
+	Sig                string       `json:"sig"`
+	OperationID        string       `json:"operation_id"`
 }
 
 // Handover handles POST /api/v1/albums/{id}/handover
@@ -66,16 +68,21 @@ func (h *AlbumHandler) Handover(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, r, apierr.Validation("delete_media only applies when leaving"))
 		return
 	}
+	if req.DeleteInteractions.value != nil && req.Mode != authority.ModeLeave {
+		apierr.Write(w, r, apierr.Validation("delete_interactions only applies when leaving"))
+		return
+	}
 
 	res, err := h.albumService.Handover(r.Context(), repository.HandoverRequest{
-		AlbumID:     albumID,
-		CallerToken: callerToken,
-		NewToken:    newToken,
-		Term:        req.Term,
-		Mode:        req.Mode,
-		DeleteMedia: req.DeleteMedia,
-		Sig:         sig,
-		OperationID: operationID,
+		AlbumID:            albumID,
+		CallerToken:        callerToken,
+		NewToken:           newToken,
+		Term:               req.Term,
+		Mode:               req.Mode,
+		DeleteMedia:        req.DeleteMedia,
+		DeleteInteractions: req.DeleteInteractions.value,
+		Sig:                sig,
+		OperationID:        operationID,
 	})
 	if err != nil {
 		switch {
@@ -153,6 +160,6 @@ func (h *AlbumHandler) notifyAdminChanged(ctx context.Context, albumID uuid.UUID
 		})
 	}
 	if res.Mode == authority.ModeLeave {
-		h.notifyRevoked(ctx, albumID, res.OldToken, res.Media.MediaIDs)
+		h.notifyRevoked(ctx, albumID, res.OldToken, res.Media)
 	}
 }

@@ -25,7 +25,7 @@ func TestRevokeMember_RemovalFollowsTheTargetsSetting(t *testing.T) {
 		if err != nil {
 			t.Fatalf("add member: %v", err)
 		}
-		if err := repository.NewUserRepository(env.pool).SetDeleteMediaOnLeave(ctx, joiner, del); err != nil {
+		if err := repository.NewUserRepository(env.pool).SetLeavePreferences(ctx, joiner, repository.LeavePreferences{DeleteMedia: &del}); err != nil {
 			t.Fatalf("set preference: %v", err)
 		}
 		id := uuid.New()

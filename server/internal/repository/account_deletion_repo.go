@@ -50,17 +50,27 @@ func (m DeletionMembership) Outcome() DeletionOutcome {
 }
 
 type MembershipRemoval struct {
-	AlbumID       uuid.UUID
-	MemberToken   []byte
-	Outcome       DeletionOutcome
-	NotifyUserIDs []uuid.UUID
-	MediaIDs      []uuid.UUID
-	Keys          []string
+	AlbumID               uuid.UUID
+	MemberToken           []byte
+	Outcome               DeletionOutcome
+	NotifyUserIDs         []uuid.UUID
+	MediaIDs              []uuid.UUID
+	UploadIDs             []uuid.UUID
+	Keys                  []string
+	InteractionGeneration int64
+}
+
+// DeletionChoices covers the albums that survive the account and still had it
+// as a member
+type DeletionChoices struct {
+	KeepMedia        bool
+	KeepInteractions bool
 }
 
 type AccountDeletionRepository struct {
-	DB     *pgxpool.Pool
-	linker *userlink.Hasher
+	DB           *pgxpool.Pool
+	linker       *userlink.Hasher
+	interactions *InteractionVault
 }
 
 func NewAccountDeletionRepository(db *pgxpool.Pool, linker *userlink.Hasher) *AccountDeletionRepository {
@@ -69,6 +79,8 @@ func NewAccountDeletionRepository(db *pgxpool.Pool, linker *userlink.Hasher) *Ac
 	}
 	return &AccountDeletionRepository{DB: db, linker: linker}
 }
+
+func (r *AccountDeletionRepository) SetInteractions(v *InteractionVault) { r.interactions = v }
 
 type querier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
@@ -110,7 +122,7 @@ func (r *AccountDeletionRepository) memberships(ctx context.Context, q querier, 
 }
 
 // Atomically validates the plan, records the receipt and queues deletion
-func (r *AccountDeletionRepository) Accept(ctx context.Context, userID uuid.UUID, confirmedShared []uuid.UUID, receiptHash []byte) error {
+func (r *AccountDeletionRepository) Accept(ctx context.Context, userID uuid.UUID, confirmedShared []uuid.UUID, choices DeletionChoices, receiptHash []byte) error {
 	tx, err := r.DB.Begin(ctx)
 	if err != nil {
 		return err
@@ -156,7 +168,9 @@ func (r *AccountDeletionRepository) Accept(ctx context.Context, userID uuid.UUID
 		return err
 	}
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO account_deletions (user_id) VALUES ($1) ON CONFLICT DO NOTHING`, userID,
+		`INSERT INTO account_deletions (user_id, delete_media, delete_interactions)
+		 VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+		userID, !choices.KeepMedia, !choices.KeepInteractions,
 	); err != nil {
 		return err
 	}
@@ -269,6 +283,14 @@ func (r *AccountDeletionRepository) RemoveMembership(ctx context.Context, userID
 	out.MemberToken = m.MemberToken
 	out.Outcome = m.Outcome()
 
+	var choices DeletionChoices
+	if err := tx.QueryRow(ctx,
+		`SELECT NOT delete_media, NOT delete_interactions FROM account_deletions WHERE user_id = $1`, userID,
+	).Scan(&choices.KeepMedia, &choices.KeepInteractions); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return MembershipRemoval{}, err
+	}
+	keepMedia := out.Outcome == OutcomeErase || choices.KeepMedia
+
 	switch out.Outcome {
 	case OutcomeDeleteAlbum, OutcomeDeleteShared:
 		removed, err := removeAlbum(ctx, tx, r.linker, albumID, m.MemberToken)
@@ -296,16 +318,16 @@ func (r *AccountDeletionRepository) RemoveMembership(ctx context.Context, userID
 
 	// Photos still in an album the user already left were chosen to stay
 	mediaSQL := `DELETE FROM media WHERE album_id = $1 AND uploader_token = $2
-		 RETURNING id, storage_key, thumb_key`
-	if out.Outcome == OutcomeErase {
+		 RETURNING id, reservation_id, storage_key, thumb_key`
+	if keepMedia {
 		mediaSQL = `DELETE FROM media WHERE album_id = $1 AND uploader_token = $2
-		 AND confirmed = FALSE RETURNING id, storage_key, thumb_key`
+		 AND confirmed = FALSE RETURNING id, reservation_id, storage_key, thumb_key`
 	}
 	media, err := removeMedia(ctx, tx, mediaSQL, albumID, m.MemberToken)
 	if err != nil {
 		return MembershipRemoval{}, err
 	}
-	out.MediaIDs = media.MediaIDs
+	out.MediaIDs, out.UploadIDs = media.MediaIDs, media.UploadIDs
 	avatars, err := removeStoredObjects(ctx, tx,
 		`DELETE FROM member_avatars WHERE album_id = $1 AND member_token = $2
 		 RETURNING storage_key`, albumID, m.MemberToken)
@@ -327,7 +349,17 @@ func (r *AccountDeletionRepository) RemoveMembership(ctx context.Context, userID
 	if out.NotifyUserIDs, err = activeUserIDs(ctx, tx, r.linker, albumID, m.MemberToken); err != nil {
 		return MembershipRemoval{}, err
 	}
-	if err := severIdentity(ctx, tx, m.MemberToken, out.Outcome == OutcomeErase && m.OwnMedia > 0); err != nil {
+	if out.Outcome == OutcomeLeave && !choices.KeepInteractions {
+		if err := eraseAuthor(ctx, tx, albumID, m.MemberToken, everyGeneration); err != nil {
+			return MembershipRemoval{}, err
+		}
+	}
+	if out.Outcome == OutcomeLeave && !(keepMedia && choices.KeepInteractions) {
+		if out.InteractionGeneration, err = r.interactions.sweep(ctx, tx, albumID); err != nil {
+			return MembershipRemoval{}, err
+		}
+	}
+	if err := severIdentity(ctx, tx, m.MemberToken, keepMedia && m.OwnMedia > 0); err != nil {
 		return MembershipRemoval{}, err
 	}
 	return out, tx.Commit(ctx)

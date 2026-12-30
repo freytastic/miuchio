@@ -88,6 +88,18 @@ func (r *Repo) NotesFor(ctx context.Context, albumID uuid.UUID, token []byte, ge
 		albumID, albumID, token, generation)
 }
 
+// NotesForSigners is NotesFor over pairs of a token and one of its generations
+func (r *Repo) NotesForSigners(ctx context.Context, albumID uuid.UUID, tokens [][]byte, generations []int) ([]SignedNote, error) {
+	return r.notes(ctx,
+		`SELECT n.member_token, n.generation, n.issuer_term, n.ik_pub, n.lk_pub, n.sig
+		 FROM member_notes n
+		 JOIN unnest($2::bytea[], $3::int[]) AS s(token, generation)
+		   ON n.member_token = s.token AND n.generation = s.generation
+		 WHERE n.album_id = $1
+		 ORDER BY n.member_token, n.generation, n.issuer_term`,
+		albumID, albumID, tokens, generations)
+}
+
 func (r *Repo) notes(ctx context.Context, sql string, albumID uuid.UUID, args ...any) ([]SignedNote, error) {
 	rows, err := r.db.Query(ctx, sql, args...)
 	if err != nil {

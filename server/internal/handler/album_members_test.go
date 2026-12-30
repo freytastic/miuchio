@@ -261,6 +261,9 @@ func TestListAlbumMembers_ProfileCarriesAvatarRef(t *testing.T) {
 	}
 }
 
+func (m *mockAlbumStore) DepartTx(context.Context, repository.Departure) (repository.Revocation, error) {
+	return repository.Revocation{}, nil
+}
 func (m *mockAlbumStore) HandoverTx(context.Context, repository.HandoverRequest) (repository.HandoverResult, error) {
 	return repository.HandoverResult{}, nil
 }

@@ -8,13 +8,14 @@ import (
 	"strings"
 
 	"github.com/freytastic/miuchio/internal/apierr"
+	"github.com/freytastic/miuchio/internal/repository"
 	"github.com/freytastic/miuchio/internal/service"
 )
 
 type webDeleter interface {
 	RequestCode(ctx context.Context, email string) error
 	VerifyCode(ctx context.Context, email, code string) (string, service.DeletionSummary, error)
-	Confirm(ctx context.Context, ticket string) error
+	Confirm(ctx context.Context, ticket string, choices repository.DeletionChoices) error
 	Settle(ctx context.Context, ticket string) (bool, error)
 }
 
@@ -104,11 +105,12 @@ func (h *WebDeletionHandler) VerifyCode(w http.ResponseWriter, r *http.Request) 
 func (h *WebDeletionHandler) Confirm(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Ticket string `json:"ticket"`
+		deletionChoices
 	}
 	if !readWebDeletionBody(w, r, &req) {
 		return
 	}
-	if err := h.deleter.Confirm(r.Context(), req.Ticket); err != nil {
+	if err := h.deleter.Confirm(r.Context(), req.Ticket, req.choices()); err != nil {
 		writeWebDeletionError(w, r, err)
 		return
 	}

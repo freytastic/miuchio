@@ -10,7 +10,7 @@ import (
 
 type UserStore interface {
 	GetByID(ctx context.Context, id uuid.UUID) (*model.User, error)
-	SetDeleteMediaOnLeave(ctx context.Context, id uuid.UUID, on bool) error
+	SetLeavePreferences(ctx context.Context, id uuid.UUID, p repository.LeavePreferences) error
 }
 
 type StorageReader interface {
@@ -45,8 +45,8 @@ func (s *UserService) GetUserByID(ctx context.Context, id uuid.UUID) (*model.Use
 	return s.userRepo.GetByID(ctx, id)
 }
 
-func (s *UserService) SetDeleteMediaOnLeave(ctx context.Context, id uuid.UUID, on bool) error {
-	return s.userRepo.SetDeleteMediaOnLeave(ctx, id, on)
+func (s *UserService) SetLeavePreferences(ctx context.Context, id uuid.UUID, p repository.LeavePreferences) error {
+	return s.userRepo.SetLeavePreferences(ctx, id, p)
 }
 
 func (s *UserService) StorageUsage(ctx context.Context, id uuid.UUID) (repository.StorageUsage, error) {

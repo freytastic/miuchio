@@ -39,6 +39,7 @@ type requestUploadReq struct {
 	ThumbSHA256    string `json:"thumb_sha256,omitempty"`
 	ThumbWrapNonce string `json:"thumb_wrap_nonce,omitempty"`
 	ThumbWrapTagCT string `json:"thumb_wrap_tag_ct,omitempty"`
+	TimeCT         string `json:"time_ct,omitempty"`
 }
 
 func (h *MediaHandler) RequestUploadURL(w http.ResponseWriter, r *http.Request) {
@@ -93,6 +94,12 @@ func (h *MediaHandler) RequestUploadURL(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	timeCT, err := decodeOptionalBase64(req.TimeCT, "time_ct")
+	if err != nil {
+		apierr.Write(w, r, err)
+		return
+	}
+
 	res, err := h.svc.RequestUploadURL(r.Context(), albumID, memberToken, service.RequestUploadInput{
 		MediaID:        mediaID,
 		BlobSize:       req.BlobSize,
@@ -106,6 +113,7 @@ func (h *MediaHandler) RequestUploadURL(w http.ResponseWriter, r *http.Request) 
 		ThumbSHA256:    thumbSHA256,
 		ThumbWrapNonce: thumbWrapNonce,
 		ThumbWrapTagCT: thumbWrapTagCT,
+		TimeCT:         timeCT,
 	})
 	if err != nil {
 		apierr.Write(w, r, err)
@@ -233,6 +241,9 @@ func mediaRow(m model.Media) map[string]any {
 		row["thumb_wrap_tag_ct"] = base64.StdEncoding.EncodeToString(m.ThumbWrapTagCT)
 		row["thumb_size"] = *m.ThumbSize
 		row["thumb_sha256"] = base64.StdEncoding.EncodeToString(m.ThumbSHA256)
+	}
+	if m.TimeCT != nil {
+		row["time_ct"] = base64.StdEncoding.EncodeToString(m.TimeCT)
 	}
 	return row
 }

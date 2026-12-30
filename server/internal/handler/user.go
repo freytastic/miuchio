@@ -6,6 +6,7 @@ import (
 
 	"github.com/freytastic/miuchio/internal/apierr"
 	"github.com/freytastic/miuchio/internal/middleware"
+	"github.com/freytastic/miuchio/internal/repository"
 	"github.com/freytastic/miuchio/internal/service"
 )
 
@@ -37,12 +38,13 @@ func (h *UserHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 	// user's own shareable handle
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"id":                    u.ID,
-		"miuchio_id":            u.MiuchioID,
-		"delete_media_on_leave": u.DeleteMediaOnLeave,
-		"has_backup":            hasBackup,
-		"created_at":            u.CreatedAt,
-		"updated_at":            u.UpdatedAt,
+		"id":                           u.ID,
+		"miuchio_id":                   u.MiuchioID,
+		"delete_media_on_leave":        u.DeleteMediaOnLeave,
+		"delete_interactions_on_leave": u.DeleteInteractionsOnLeave,
+		"has_backup":                   hasBackup,
+		"created_at":                   u.CreatedAt,
+		"updated_at":                   u.UpdatedAt,
 	})
 }
 
@@ -52,17 +54,21 @@ func (h *UserHandler) UpdatePreferences(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var req struct {
-		DeleteMediaOnLeave *bool `json:"delete_media_on_leave"`
+		DeleteMediaOnLeave        *bool `json:"delete_media_on_leave"`
+		DeleteInteractionsOnLeave *bool `json:"delete_interactions_on_leave"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		apierr.Write(w, r, apierr.Validation("invalid request body").WithCause(err))
 		return
 	}
-	if req.DeleteMediaOnLeave == nil {
-		apierr.Write(w, r, apierr.Validation("delete_media_on_leave is required"))
+	if req.DeleteMediaOnLeave == nil && req.DeleteInteractionsOnLeave == nil {
+		apierr.Write(w, r, apierr.Validation("a preference to change is required"))
 		return
 	}
-	if err := h.userService.SetDeleteMediaOnLeave(r.Context(), userID, *req.DeleteMediaOnLeave); err != nil {
+	if err := h.userService.SetLeavePreferences(r.Context(), userID, repository.LeavePreferences{
+		DeleteMedia:        req.DeleteMediaOnLeave,
+		DeleteInteractions: req.DeleteInteractionsOnLeave,
+	}); err != nil {
 		apierr.Write(w, r, apierr.Internal("failed to update preferences").WithCause(err))
 		return
 	}

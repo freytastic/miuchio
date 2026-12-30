@@ -9,6 +9,7 @@ import (
 
 	"github.com/freytastic/miuchio/internal/apierr"
 	"github.com/freytastic/miuchio/internal/middleware"
+	"github.com/freytastic/miuchio/internal/repository"
 	"github.com/freytastic/miuchio/internal/service"
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
@@ -26,9 +27,23 @@ func KeyReceiptAbandons(*http.Request) string { return "ratelimit:receipt-abando
 
 type accountDeleter interface {
 	Preflight(ctx context.Context, userID uuid.UUID) ([]service.DeletionAlbum, error)
-	Request(ctx context.Context, userID uuid.UUID, confirmedShared []uuid.UUID, receipt []byte) error
+	Request(ctx context.Context, userID uuid.UUID, confirmedShared []uuid.UUID, choices repository.DeletionChoices, receipt []byte) error
 	ReceiptAccepted(ctx context.Context, receipt []byte) (bool, error)
 	AbandonReceipt(ctx context.Context, receipt []byte) (bool, error)
+}
+
+// Only an explicit false keeps something, so an app that knows nothing of the
+// choice still deletes everything
+type deletionChoices struct {
+	DeleteMedia        optionalBool `json:"delete_media"`
+	DeleteInteractions optionalBool `json:"delete_interactions"`
+}
+
+func (c deletionChoices) choices() repository.DeletionChoices {
+	return repository.DeletionChoices{
+		KeepMedia:        c.DeleteMedia.value != nil && !*c.DeleteMedia.value,
+		KeepInteractions: c.DeleteInteractions.value != nil && !*c.DeleteInteractions.value,
+	}
 }
 
 type AccountHandler struct {
@@ -74,6 +89,7 @@ func (h *AccountHandler) RequestDeletion(w http.ResponseWriter, r *http.Request)
 	var req struct {
 		DeleteSharedAlbumIDs []uuid.UUID `json:"delete_shared_album_ids"`
 		Receipt              string      `json:"receipt"`
+		deletionChoices
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		apierr.Write(w, r, apierr.Validation("invalid request body").WithCause(err))
@@ -84,7 +100,7 @@ func (h *AccountHandler) RequestDeletion(w http.ResponseWriter, r *http.Request)
 		apierr.Write(w, r, apierr.Validation("receipt must be base64url").WithCause(err))
 		return
 	}
-	if err := h.deletions.Request(r.Context(), userID, req.DeleteSharedAlbumIDs, receipt); err != nil {
+	if err := h.deletions.Request(r.Context(), userID, req.DeleteSharedAlbumIDs, req.choices(), receipt); err != nil {
 		apierr.Write(w, r, err)
 		return
 	}

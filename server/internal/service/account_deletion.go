@@ -25,7 +25,7 @@ const (
 
 type AccountDeletionStore interface {
 	Memberships(ctx context.Context, userID uuid.UUID) ([]repository.DeletionMembership, error)
-	Accept(ctx context.Context, userID uuid.UUID, confirmedShared []uuid.UUID, receiptHash []byte) error
+	Accept(ctx context.Context, userID uuid.UUID, confirmedShared []uuid.UUID, choices repository.DeletionChoices, receiptHash []byte) error
 	ReceiptAccepted(ctx context.Context, receiptHash []byte) (bool, error)
 	AbandonReceipt(ctx context.Context, receiptHash []byte) (bool, error)
 	PruneReceipts(ctx context.Context, before time.Time) error
@@ -81,11 +81,11 @@ func (s *AccountDeletionService) Preflight(ctx context.Context, userID uuid.UUID
 }
 
 // The receipt lets a logged-out device prove acceptance before wiping
-func (s *AccountDeletionService) Request(ctx context.Context, userID uuid.UUID, confirmedShared []uuid.UUID, receipt []byte) error {
+func (s *AccountDeletionService) Request(ctx context.Context, userID uuid.UUID, confirmedShared []uuid.UUID, choices repository.DeletionChoices, receipt []byte) error {
 	if len(receipt) != DeletionReceiptLen {
 		return apierr.Validation("receipt must be 32 bytes")
 	}
-	err := s.store.Accept(ctx, userID, confirmedShared, receiptHash(receipt))
+	err := s.store.Accept(ctx, userID, confirmedShared, choices, receiptHash(receipt))
 	switch {
 	case errors.Is(err, repository.ErrDeletionPlanStale):
 		return apierr.DeletionPlanStale("shared albums changed ; review the deletion again")
@@ -224,10 +224,9 @@ func (s *AccountDeletionService) afterRemoval(ctx context.Context, r repository.
 		})
 	}
 	if len(r.MediaIDs) > 0 {
-		ids := make([]string, len(r.MediaIDs))
-		for i, id := range r.MediaIDs {
-			ids[i] = id.String()
-		}
-		emit(ws.EventMediaDeleted, map[string]any{"album_id": album, "media_ids": ids})
+		emit(ws.EventMediaDeleted, ws.MediaDeleted(r.AlbumID, r.MediaIDs, r.UploadIDs))
+	}
+	if r.InteractionGeneration > 0 {
+		emit(ws.EventInteractionsChanged, interactionsChanged(r.AlbumID, r.InteractionGeneration))
 	}
 }

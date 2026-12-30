@@ -86,6 +86,7 @@ func TestReserveUploadRow_RetryDoesNotCollide(t *testing.T) {
 	}
 
 	second := pendingRow(albumID, mediaID, token, "key-two", "thumb-two")
+	second.TimeCT = bytes.Repeat([]byte{7}, model.TimeCTLen)
 	if err := env.media.ReserveUploadRow(ctx, second, 0); err != nil {
 		t.Fatalf("retry reserve must not hit the primary key, got: %v", err)
 	}
@@ -96,6 +97,9 @@ func TestReserveUploadRow_RetryDoesNotCollide(t *testing.T) {
 	}
 	if row.Confirmed {
 		t.Error("the replacement row must still be pending")
+	}
+	if !bytes.Equal(row.TimeCT, second.TimeCT) {
+		t.Errorf("time_ct = %x, want the retry's", row.TimeCT)
 	}
 	if row.StorageKey != second.StorageKey {
 		t.Errorf("row key = %q, reservation reported %q",

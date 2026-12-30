@@ -27,8 +27,11 @@ type HandoverRequest struct {
 	Term        uint32
 	Mode        byte
 	DeleteMedia bool
-	Sig         []byte
-	OperationID uuid.UUID
+	// Nil when the caller sent no choice, which keeps the request hash older
+	// apps produce
+	DeleteInteractions *bool
+	Sig                []byte
+	OperationID        uuid.UUID
 }
 
 // Everything the caller chose, so a reused operation id with other content
@@ -40,6 +43,9 @@ func (q HandoverRequest) hash() []byte {
 	h.Write(binary.BigEndian.AppendUint32(nil, q.Term))
 	h.Write([]byte{q.Mode, boolByte(q.DeleteMedia)})
 	h.Write(q.Sig)
+	if q.DeleteInteractions != nil {
+		h.Write([]byte{1, boolByte(*q.DeleteInteractions)})
+	}
 	return h.Sum(nil)
 }
 
@@ -236,7 +242,10 @@ func (r *AlbumRepository) HandoverTx(ctx context.Context, q HandoverRequest) (Ha
 		if q.DeleteMedia {
 			media = DeleteMedia
 		}
-		rev, err := r.revokeLocked(ctx, tx, q.AlbumID, q.CallerToken, media)
+		rev, err := r.revokeLocked(ctx, tx, Departure{
+			AlbumID: q.AlbumID, CallerToken: q.CallerToken, TargetToken: q.CallerToken,
+			Media: media, DeleteInteractions: q.DeleteInteractions,
+		})
 		if err != nil {
 			return HandoverResult{}, err
 		}

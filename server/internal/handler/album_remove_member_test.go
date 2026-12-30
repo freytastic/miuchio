@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/freytastic/miuchio/internal/middleware"
@@ -102,6 +104,54 @@ func TestRemoveAlbumMember_AdminKicksMember(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("removed user not in notified set %v", c.users)
+	}
+}
+
+// What changes in the album after a removal is not the removed member's to hear
+func TestNotifyRevoked_OnlyRemainingMembersHearTheRest(t *testing.T) {
+	gone, stays := []byte("gone"), []byte("stays")
+	goneUser, staysUser := uuid.New(), uuid.New()
+	store := &mockAlbumStore{listMembersFn: func(context.Context, uuid.UUID) ([]model.MemberWithProfile, error) {
+		m := model.MemberWithProfile{}
+		m.MemberToken = stays
+		return []model.MemberWithProfile{m}, nil
+	}}
+	notifier := &mockNotifier{}
+	resolver := &mockResolver{fn: func(_ context.Context, tokens [][]byte) ([]uuid.UUID, error) {
+		var out []uuid.UUID
+		for _, tok := range tokens {
+			if string(tok) == string(gone) {
+				out = append(out, goneUser)
+			} else {
+				out = append(out, staysUser)
+			}
+		}
+		return out, nil
+	}}
+	media, upload := uuid.New(), uuid.New()
+	NewAlbumHandler(service.NewAlbumService(store), notifier, resolver).notifyRevoked(
+		context.Background(), uuid.New(), gone, repository.MediaRemoval{
+			MediaIDs: []uuid.UUID{media}, UploadIDs: []uuid.UUID{upload}, InteractionGeneration: 9,
+		})
+
+	want := map[string][]uuid.UUID{
+		ws.EventMemberRevoked:       {goneUser, staysUser},
+		ws.EventInteractionsChanged: {staysUser},
+		ws.EventMediaDeleted:        {staysUser},
+	}
+	if len(notifier.calls) != len(want) {
+		t.Fatalf("events = %+v, want %d", notifier.calls, len(want))
+	}
+	for _, c := range notifier.calls {
+		if !slices.Equal(c.users, want[c.typ]) {
+			t.Errorf("%s went to %v, want %v", c.typ, c.users, want[c.typ])
+		}
+		if c.typ == ws.EventMediaDeleted {
+			raw, _ := json.Marshal(c.payload)
+			if !strings.Contains(string(raw), upload.String()) {
+				t.Errorf("payload %s does not name the upload", raw)
+			}
+		}
 	}
 }
 

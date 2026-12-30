@@ -55,7 +55,7 @@ func (f *fakeDeleter) Preflight(context.Context, uuid.UUID) ([]DeletionAlbum, er
 	return f.albums, nil
 }
 
-func (f *fakeDeleter) Request(_ context.Context, userID uuid.UUID, shared []uuid.UUID, receipt []byte) error {
+func (f *fakeDeleter) Request(_ context.Context, userID uuid.UUID, shared []uuid.UUID, _ repository.DeletionChoices, receipt []byte) error {
 	f.requests = append(f.requests, repository.DeletionTicket{UserID: userID, SharedAlbumIDs: shared})
 	f.receipts[string(receipt)] = true
 	return nil
@@ -148,10 +148,10 @@ func TestWebDeletion_TicketConfirmsOnceWithTheReviewedPlan(t *testing.T) {
 		t.Fatalf("summary = %+v", summary)
 	}
 
-	if err := rig.svc.Confirm(ctx, ticket); err != nil {
+	if err := rig.svc.Confirm(ctx, ticket, repository.DeletionChoices{}); err != nil {
 		t.Fatalf("Confirm: %v", err)
 	}
-	if err := rig.svc.Confirm(ctx, ticket); err != ErrDeletionTicketInvalid {
+	if err := rig.svc.Confirm(ctx, ticket, repository.DeletionChoices{}); err != ErrDeletionTicketInvalid {
 		t.Fatalf("second Confirm = %v, want ErrDeletionTicketInvalid", err)
 	}
 	if deleted, err := rig.svc.Settle(ctx, ticket); err != nil || !deleted {
