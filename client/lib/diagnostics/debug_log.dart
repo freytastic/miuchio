@@ -28,6 +28,8 @@ enum DebugEvent {
   liveDropped('live.dropped', DebugLevel.warn),
   keystoreFailed('keystore.failed', DebugLevel.error),
   albumBlocked('album.blocked', DebugLevel.error),
+  interactionsFailed('interactions.failed', DebugLevel.warn),
+  activityFailed('activity.failed', DebugLevel.warn),
   backupFailed('backup.failed', DebugLevel.error);
 
   final String code;
