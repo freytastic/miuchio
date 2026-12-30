@@ -438,6 +438,35 @@ func TestDeliverMember_NeedsEveryMemberNotedUnderTheCurrentTerm(t *testing.T) {
 	}
 }
 
+// A returning member shows when they came back, never when they first joined
+func TestDeliverMember_KeepsTheTimeOfTheLatestInvite(t *testing.T) {
+	repo, linker, pool := testRepo(t)
+	ctx := context.Background()
+	album := seedInviteAlbum(t, pool, linker, 0)
+	target := seedUser(t, pool)
+
+	first, second := bytes.Repeat([]byte{1}, 41), bytes.Repeat([]byte{2}, 41)
+	epochs := []int{0}
+	for i, sealed := range [][]byte{first, second, nil} {
+		token, err := album.send(repo, DeliverMemberInput{
+			UserID: target, EKPub: randToken(t), Envelopes: envs(epochs...), TimeCT: sealed})
+		if err != nil {
+			t.Fatalf("invite %d: %v", i, err)
+		}
+		var got []byte
+		if err := pool.QueryRow(ctx,
+			`SELECT time_ct FROM album_members WHERE member_token = $1`, token).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, sealed) {
+			t.Fatalf("invite %d: time_ct = %x, want %x", i, got, sealed)
+		}
+		mustExec(t, pool, `UPDATE album_members SET revoked_at = NOW() WHERE member_token = $1`, token)
+		epochs = append(epochs, i+1)
+		album.addEpoch(t, pool, i+1, album.senderToken)
+	}
+}
+
 // The receipt signs the invite's one time value, which pins it to one
 // membership. A late one from before a rejoin must not count as joined
 func TestAckJoin_CountsOnlyForTheActiveMembership(t *testing.T) {

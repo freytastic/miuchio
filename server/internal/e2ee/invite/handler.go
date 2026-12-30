@@ -55,6 +55,7 @@ type deliverReq struct {
 	Envelopes       []envelopeItem       `json:"envelopes"`
 	Note            *authority.NoteJSON  `json:"note"`
 	ExtraNotes      []authority.NoteJSON `json:"extra_notes"`
+	TimeCT          string               `json:"time_ct"`
 }
 
 // DeliverExistingUser handles POST /api/v1/albums/{id}/invites/existing-user
@@ -121,6 +122,14 @@ func (h *Handler) DeliverExistingUser(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	var timeCT []byte
+	if req.TimeCT != "" {
+		if timeCT, err = decodeB64(req.TimeCT, "time_ct"); err != nil {
+			apierr.Write(w, r, err)
+			return
+		}
+	}
+
 	token, targetUserID, err := h.svc.DeliverExistingUser(r.Context(), albumID, callerToken, callerRole, DeliverExistingUserInput{
 		TargetMiuchioID: req.TargetMiuchioID,
 		EKPub:           ekPub,
@@ -128,6 +137,7 @@ func (h *Handler) DeliverExistingUser(w http.ResponseWriter, r *http.Request) {
 		Envelopes:       envelopes,
 		Note:            note,
 		ExtraNotes:      extraNotes,
+		TimeCT:          timeCT,
 	})
 	if err != nil {
 		apierr.Write(w, r, err)
