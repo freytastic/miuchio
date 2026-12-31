@@ -50,7 +50,7 @@ type DeletionCodeMailer interface {
 
 type webAccountDeleter interface {
 	Preflight(ctx context.Context, userID uuid.UUID) ([]DeletionAlbum, error)
-	Request(ctx context.Context, userID uuid.UUID, confirmedShared []uuid.UUID, receipt []byte) error
+	Request(ctx context.Context, userID uuid.UUID, confirmedShared []uuid.UUID, choices repository.DeletionChoices, receipt []byte) error
 	AbandonReceipt(ctx context.Context, receipt []byte) (bool, error)
 }
 
@@ -253,7 +253,7 @@ func (s *WebDeletionService) issuedTicket(ticket string) ([]byte, bool) {
 }
 
 // Confirm spends the ticket before acting, so it authorizes one acceptance at most
-func (s *WebDeletionService) Confirm(ctx context.Context, ticket string) error {
+func (s *WebDeletionService) Confirm(ctx context.Context, ticket string, choices repository.DeletionChoices) error {
 	raw, ok := s.issuedTicket(ticket)
 	if !ok {
 		return ErrDeletionTicketInvalid
@@ -265,7 +265,7 @@ func (s *WebDeletionService) Confirm(ctx context.Context, ticket string) error {
 	if !ok {
 		return ErrDeletionTicketInvalid
 	}
-	return s.deletions.Request(ctx, t.UserID, t.SharedAlbumIDs, webReceipt(raw))
+	return s.deletions.Request(ctx, t.UserID, t.SharedAlbumIDs, choices, webReceipt(raw))
 }
 
 // Settle answers a confirm whose response was lost. Abandoning the ticket's

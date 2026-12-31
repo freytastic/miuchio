@@ -145,6 +145,7 @@ func TestDeliverExistingUser_Validation(t *testing.T) {
 		{"bad wrap_tag_ct length", "admin", 2, func(in *DeliverExistingUserInput) {
 			in.Envelopes[1].WrapTagCT = make([]byte, 47)
 		}, nil, "E_VALIDATION"},
+		{"bad time_ct length", "admin", 2, func(in *DeliverExistingUserInput) { in.TimeCT = make([]byte, 40) }, nil, "E_VALIDATION"},
 		{"empty envelopes", "admin", 2, func(in *DeliverExistingUserInput) { in.Envelopes = nil }, nil, "E_VALIDATION"},
 	}
 	for _, tc := range cases {

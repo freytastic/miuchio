@@ -367,6 +367,12 @@ func TestMemberPreviews_ExcludeRevoked(t *testing.T) {
 		t.Fatalf("seed revoked member: %v", err)
 	}
 
+	sealed := bytes.Repeat([]byte{7}, 41)
+	if _, err := env.pool.Exec(ctx,
+		`UPDATE album_members SET time_ct = $2 WHERE member_token = $1`, ownerToken, sealed); err != nil {
+		t.Fatal(err)
+	}
+
 	got, err := env.repo.ListForUser(ctx, owner)
 	if err != nil {
 		t.Fatalf("list: %v", err)
@@ -384,6 +390,9 @@ func TestMemberPreviews_ExcludeRevoked(t *testing.T) {
 	}
 	if !bytes.Equal(got[0].Summary.MemberPreviews[0].MemberToken, ownerToken) {
 		t.Error("member_previews did not carry the surviving member")
+	}
+	if !bytes.Equal(got[0].Summary.MemberPreviews[0].TimeCT, sealed) {
+		t.Errorf("time_ct = %x, want what was stored", got[0].Summary.MemberPreviews[0].TimeCT)
 	}
 }
 
@@ -503,6 +512,11 @@ func TestListConfirmed_CarriesAlbumSeq(t *testing.T) {
 	}
 	first, g1 := env.addPhotoID(t, album.ID, token, false)
 	second, g2 := env.addPhotoID(t, album.ID, token, false)
+	sealed := bytes.Repeat([]byte{7}, 41)
+	if _, err := env.pool.Exec(ctx,
+		`UPDATE media SET time_ct = $2 WHERE id = $1`, first, sealed); err != nil {
+		t.Fatal(err)
+	}
 
 	rows, err := env.media.ListConfirmed(ctx, album.ID)
 	if err != nil {
@@ -512,6 +526,9 @@ func TestListConfirmed_CarriesAlbumSeq(t *testing.T) {
 	for _, r := range rows {
 		if r.AlbumSeq == nil {
 			t.Fatalf("row %v has no album_seq", r.ID)
+		}
+		if want := map[uuid.UUID][]byte{first: sealed}[r.ID]; !bytes.Equal(r.TimeCT, want) {
+			t.Fatalf("time_ct = %x, want %x", r.TimeCT, want)
 		}
 		got[r.ID] = *r.AlbumSeq
 	}

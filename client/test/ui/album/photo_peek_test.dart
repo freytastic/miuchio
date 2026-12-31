@@ -46,6 +46,8 @@ class _ReadyFrameState extends State<_ReadyFrame> {
 
 void main() {
   late int deletes;
+  final opened = <PeekOpen>[];
+  setUp(opened.clear);
 
   Widget preview(BuildContext _) => const ColoredBox(
         key: Key('preview-image'),
@@ -68,7 +70,7 @@ void main() {
                 action: PhotoAction.ask,
                 onDelete: () async {},
                 albumTitle: 'Picnic',
-                onOpen: (_) {},
+                onOpen: opened.add,
                 onAsk: () async => false,
                 aspectRatio: 0.75,
                 previewBuilder: preview,
@@ -182,17 +184,25 @@ void main() {
         reason: 'changes made behind the peek must show while it closes');
   });
 
-  testWidgets('only tapping outside closes the peek', (tester) async {
+  testWidgets('a tap on the photo opens it, one outside only closes',
+      (tester) async {
     await push(tester);
-
-    await tester.tap(find.byKey(const Key('photo-peek-frame')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Ana'));
     await tester.pumpAndSettle();
     expect(find.byType(PhotoPeek), findsOneWidget);
 
     await tester.tapAt(const Offset(8, 8));
     await tester.pumpAndSettle();
-
     expect(find.byType(PhotoPeek), findsNothing);
+    expect(opened, isEmpty);
+
+    await push(tester);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('photo-peek-frame')));
+    await tester.pumpAndSettle();
+    expect(find.byType(PhotoPeek), findsNothing);
+    expect(opened, [PeekOpen.photo]);
   });
 
   testWidgets('crossfades to the full image after its first frame',
@@ -242,10 +252,12 @@ void main() {
     ));
     expect(clip.borderRadius, BorderRadius.circular(9));
     final decoration = tester
-        .widget<DecoratedBox>(find.descendant(
-          of: frame,
-          matching: find.byType(DecoratedBox),
-        ))
+        .widget<DecoratedBox>(find
+            .descendant(
+              of: frame,
+              matching: find.byType(DecoratedBox),
+            )
+            .first)
         .decoration as BoxDecoration;
     expect(decoration.boxShadow, hasLength(2));
   });

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:miuchio/crypto/primitives.dart';
 import 'package:miuchio/crypto/uuid_bytes.dart';
 import 'package:miuchio/data/api/api_error.dart';
+import 'package:miuchio/domain/account/leave_choice.dart';
 import 'package:miuchio/secure_store/key_handle_adapter.dart';
 
 import 'album_authority.dart';
@@ -78,7 +79,7 @@ class AdminHandoverCoordinator {
     required Uint8List selfToken,
     required Uint8List successorToken,
     required bool leave,
-    bool deleteMedia = false,
+    LeaveChoice choice = const LeaveChoice(),
   }) async {
     final albumStr = uuidFromBytes(albumId);
     // An earlier attempt settles first, if it landed this device is no
@@ -116,7 +117,7 @@ class AdminHandoverCoordinator {
       newIkPub: keys.ikPub,
       newLkPub: keys.lkPub,
       mode: leave ? kHandoverLeave : kHandoverStay,
-      deleteMedia: leave && deleteMedia,
+      deleteMedia: leave && choice.photos,
     );
     final sig = await _identity.useIk<Uint8List>((seed) async => Sign.sign(
         await KeyHandleAdapter.toEd25519(seed), record.signedBytes()));
@@ -124,8 +125,10 @@ class AdminHandoverCoordinator {
     final pending = PendingHandover(
       albumId: albumStr,
       operationId: op,
-      request:
-          handoverRequest(signed: SignedHandover(record, sig), operationId: op),
+      request: handoverRequest(
+          signed: SignedHandover(record, sig),
+          operationId: op,
+          deleteInteractions: choice.interactions),
     );
     // No request leaves without a marker, or a lost response after a
     // committed leave strands the album on this phone

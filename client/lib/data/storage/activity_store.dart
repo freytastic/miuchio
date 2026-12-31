@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart' as cg;
+import 'package:flutter/foundation.dart' show mergeSort;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
@@ -13,9 +14,16 @@ import 'package:miuchio/domain/activity/activity_event.dart';
 import 'package:miuchio/e2ee/media_record.dart';
 
 // Seal social graph payloads and hash row keys so album ids remain hidden
-// Only ordering and read state stay clear
+// Only the day, the order of arrival and read state stay clear
 
 const String _activityAad = 'miuchio.activity-v1';
+
+const int _dayMs = Duration.millisecondsPerDay;
+
+int _day(DateTime at) {
+  final ms = at.millisecondsSinceEpoch;
+  return ms - ms % _dayMs;
+}
 
 abstract class ActivityFeed {
   Future<List<StoredActivity>> read({ActivityLane? lane});
@@ -38,6 +46,8 @@ class StoredActivity {
 class ActivityStore implements ActivityFeed {
   final Database _db;
   final Uint8List _key;
+  // Whether a row may still wait for its time
+  bool _untimed = true;
 
   ActivityStore._(this._db, this._key);
 
@@ -51,7 +61,7 @@ class ActivityStore implements ActivityFeed {
     if (!root.existsSync()) root.createSync(recursive: true);
     final db = await openDatabase(
       p.join(root.path, 'activity.db'),
-      version: 3,
+      version: 4,
       onUpgrade: (db, from, _) async {
         if (from < 2) {
           await db.execute(
@@ -60,6 +70,9 @@ class ActivityStore implements ActivityFeed {
         if (from < 3) {
           await db.execute(
               'ALTER TABLE activity ADD COLUMN pending INTEGER NOT NULL DEFAULT 0');
+        }
+        if (from < 4) {
+          await db.execute('UPDATE activity SET at = at - at % $_dayMs');
         }
       },
       onCreate: (db, _) async {
@@ -135,12 +148,13 @@ class ActivityStore implements ActivityFeed {
 
   Future<void> _insertAll(Batch batch, Iterable<ActivityEvent> events) async {
     for (final e in events) {
+      if (e.sealedAt != null) _untimed = true;
       batch.insert(
         'activity',
         {
           'row_key': await _rowKey(e.id),
           'lane': e.lane.index,
-          'at': e.at.millisecondsSinceEpoch,
+          'at': _day(e.at),
           'seen': 0,
           // Row keys are hashed, so pruning needs its own mark to spare these
           'pending': e is RemovalRequested ? 1 : 0,
@@ -157,7 +171,7 @@ class ActivityStore implements ActivityFeed {
       'activity',
       where: lane == null ? null : 'lane = ?',
       whereArgs: lane == null ? null : [lane.index],
-      orderBy: 'at DESC',
+      orderBy: 'rowid',
     );
     final out = <StoredActivity>[];
     for (final r in rows) {
@@ -170,6 +184,8 @@ class ActivityStore implements ActivityFeed {
         dismissed: (r['dismissed'] as int) == 1,
       ));
     }
+    // The exact time is only inside the seal. Stable, so ties keep their order
+    mergeSort(out, compare: (a, b) => b.event.at.compareTo(a.event.at));
     return out;
   }
 
@@ -196,9 +212,40 @@ class ActivityStore implements ActivityFeed {
         where: 'row_key = ?', whereArgs: [await _rowKey(id)]);
   }
 
+  // Hearts and comments leave Activity with whatever they pointed at
+  Future<void> dropInteractions(
+      Future<bool> Function(InteractionEvent e) gone) async {
+    for (final r in await read(lane: ActivityLane.albums)) {
+      final e = r.event;
+      if (e is InteractionEvent && await gone(e)) await remove(e.id);
+    }
+  }
+
   Future<void> replace(ActivityEvent e) async {
     await _db.update('activity', {'payload': await _seal(e)},
         where: 'row_key = ?', whereArgs: [await _rowKey(e.id)]);
+  }
+
+  // Rows whose time could not be read when they were recorded get it once
+  // open can, and move to where it puts them
+  Future<void> settleTimes(
+      Future<ActivityEvent?> Function(ActivityEvent e) open) async {
+    if (!_untimed) return;
+    _untimed = false;
+    for (final r in await read()) {
+      if (r.event.sealedAt == null) continue;
+      final e = await open(r.event);
+      if (e == null) {
+        _untimed = true;
+        continue;
+      }
+      await _db.update(
+        'activity',
+        {'payload': await _seal(e), 'at': _day(e.at)},
+        where: 'row_key = ?',
+        whereArgs: [await _rowKey(e.id)],
+      );
+    }
   }
 
   Future<void> settleRotation(String albumId) async {
@@ -307,6 +354,7 @@ Map<String, dynamic> _toJson(ActivityEvent e) => {
       'id': e.id,
       'album_id': e.albumId,
       'at': e.at.millisecondsSinceEpoch,
+      if (e.exact) 'exact': true,
       ...switch (e) {
         PhotosAdded() => {
             'kind': 'added',
@@ -315,7 +363,11 @@ Map<String, dynamic> _toJson(ActivityEvent e) => {
             if (e.previews.isNotEmpty)
               'previews': [for (final r in e.previews) r.toJson()],
           },
-        MemberJoined() => {'kind': 'joined', 'member': e.memberToken},
+        MemberJoined() => {
+            'kind': 'joined',
+            'member': e.memberToken,
+            ..._sealedJson(e.sealedAt),
+          },
         CoverChanged() => {'kind': 'cover', 'by': e.setBy},
         OwnerChanged() => {'kind': 'owner', 'mine': e.nowMine},
         MemberLeft() => {
@@ -329,7 +381,7 @@ Map<String, dynamic> _toJson(ActivityEvent e) => {
             if (e.presentedIk != null) 'ik': base64.encode(e.presentedIk!),
             if (e.verified) 'verified': true,
           },
-        InvitedToAlbum() => {'kind': 'invited'},
+        InvitedToAlbum() => {'kind': 'invited', ..._sealedJson(e.sealedAt)},
         RemovedFromAlbum() => {'kind': 'removed'},
         RemovalRequested() => {
             'kind': 'request',
@@ -338,6 +390,14 @@ Map<String, dynamic> _toJson(ActivityEvent e) => {
             'record': e.record.toJson(),
           },
         PhotosRemovedByOwner() => {'kind': 'owner_removed', 'count': e.count},
+        InteractionEvent() => {
+            'kind': e is PhotoHearted ? 'heart' : 'comment',
+            'item': e.interactionId,
+            'seq': e.seq,
+            'by': e.author,
+            'record': e.record.toJson(),
+            if (e is PhotoCommented && e.onMine) 'mine': true,
+          },
       },
     };
 
@@ -353,9 +413,16 @@ ActivityEvent? _fromJson(Map<String, dynamic> j) {
         count: j['count'] as int,
         uploaderToken: j['uploader'] as String?,
         previews: _previews(j['previews']),
+        exact: j['exact'] == true,
       ),
     'joined' => MemberJoined(
-        id: id, albumId: albumId, at: at, memberToken: j['member'] as String),
+        id: id,
+        albumId: albumId,
+        at: at,
+        memberToken: j['member'] as String,
+        exact: j['exact'] == true,
+        sealedAt: _sealedAt(j),
+      ),
     'cover' => CoverChanged(
         id: id, albumId: albumId, at: at, setBy: j['by'] as String),
     'owner' => OwnerChanged(
@@ -375,7 +442,13 @@ ActivityEvent? _fromJson(Map<String, dynamic> j) {
         presentedIk: j['ik'] == null ? null : base64.decode(j['ik'] as String),
         verified: j['verified'] == true,
       ),
-    'invited' => InvitedToAlbum(id: id, albumId: albumId, at: at),
+    'invited' => InvitedToAlbum(
+        id: id,
+        albumId: albumId,
+        at: at,
+        exact: j['exact'] == true,
+        sealedAt: _sealedAt(j),
+      ),
     'removed' => RemovedFromAlbum(id: id, albumId: albumId, at: at),
     'request' => RemovalRequested(
         id: id,
@@ -387,8 +460,37 @@ ActivityEvent? _fromJson(Map<String, dynamic> j) {
       ),
     'owner_removed' => PhotosRemovedByOwner(
         id: id, albumId: albumId, at: at, count: j['count'] as int),
+    'heart' => PhotoHearted(
+        interactionId: j['item'] as String,
+        albumId: albumId,
+        at: at,
+        seq: j['seq'] as int,
+        author: j['by'] as String,
+        record: MediaRecord.fromJson(j['record'] as Map<String, dynamic>),
+        exact: j['exact'] == true,
+      ),
+    'comment' => PhotoCommented(
+        interactionId: j['item'] as String,
+        albumId: albumId,
+        at: at,
+        seq: j['seq'] as int,
+        author: j['by'] as String,
+        record: MediaRecord.fromJson(j['record'] as Map<String, dynamic>),
+        onMine: j['mine'] == true,
+        exact: j['exact'] == true,
+      ),
     _ => null,
   };
+}
+
+Map<String, dynamic> _sealedJson(SealedAt? s) => s == null
+    ? const {}
+    : {'time_of': s.of, 'time_ct': base64.encode(s.wire)};
+
+SealedAt? _sealedAt(Map<String, dynamic> j) {
+  final of = j['time_of'];
+  final ct = j['time_ct'];
+  return of is String && ct is String ? (of: of, wire: base64.decode(ct)) : null;
 }
 
 // Drop an unreadable preview without discarding its activity row

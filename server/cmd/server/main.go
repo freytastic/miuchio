@@ -18,6 +18,7 @@ import (
 	"github.com/freytastic/miuchio/internal/e2ee/invite"
 	"github.com/freytastic/miuchio/internal/e2ee/prekey"
 	"github.com/freytastic/miuchio/internal/handler"
+	"github.com/freytastic/miuchio/internal/interactionkey"
 	"github.com/freytastic/miuchio/internal/middleware"
 	"github.com/freytastic/miuchio/internal/repository"
 	"github.com/freytastic/miuchio/internal/service"
@@ -54,6 +55,35 @@ func main() {
 	}
 	log.Println("Migrations applied successfully!")
 
+	var interactionKeys *interactionkey.Keys
+	if cfg.InteractionKey != nil {
+		if interactionKeys, err = interactionkey.New(cfg.InteractionKey); err != nil {
+			log.Fatalf("interaction key init: %v", err)
+		}
+	}
+	interactionVault := repository.NewInteractionVault(dbPool, interactionKeys)
+	if len(os.Args) > 1 {
+		if os.Args[1] != "provision-interaction-key" {
+			log.Fatalf("Unknown command %q", os.Args[1])
+		}
+		if err := interactionVault.Provision(context.Background()); err != nil {
+			log.Fatalf("Interaction key not provisioned: %v", err)
+		}
+		log.Println("Interaction key provisioned")
+		return
+	}
+	if err := interactionVault.Verify(context.Background()); err != nil {
+		log.Fatalf("Unable to check the interaction key: %v", err)
+	}
+	// Local dbs are wiped often, production keeps the explicit command
+	if cfg.DevMode && !interactionVault.SetUp() {
+		if err := interactionVault.Provision(context.Background()); err != nil {
+			log.Printf("Interaction key not provisioned: %v", err)
+		} else if err := interactionVault.Verify(context.Background()); err != nil {
+			log.Fatalf("Unable to check the interaction key: %v", err)
+		}
+	}
+
 	// Railway sets a redis:// URL; local dev uses bare host:port
 	var redisOpts *redis.Options
 	if strings.HasPrefix(cfg.RedisURL, "redis://") || strings.HasPrefix(cfg.RedisURL, "rediss://") {
@@ -82,6 +112,8 @@ func main() {
 	albumRepo := repository.NewAlbumRepository(dbPool, linker)
 	quota := repository.StorageQuota{PerUser: cfg.UserStorageQuota, Total: cfg.TotalStorageLimit}
 	mediaRepo := repository.NewMediaRepository(dbPool, quota)
+	albumRepo.SetInteractions(interactionVault)
+	mediaRepo.SetInteractions(interactionVault)
 	avatarRepo := repository.NewAvatarRepository(dbPool, quota)
 	coverRepo := repository.NewCoverRepository(dbPool, quota)
 
@@ -135,8 +167,12 @@ func main() {
 	albumService.SetObjectCleaner(mediaService)
 	avatarService := service.NewAvatarService(avatarRepo, &s3Adapter{s3Client}, mediaService, hub, inviteRepo)
 	coverService := service.NewCoverService(coverRepo, &s3Adapter{s3Client}, mediaService, hub, inviteRepo)
-	accountDeletions := service.NewAccountDeletionService(
-		repository.NewAccountDeletionRepository(dbPool, linker), mediaService, hub)
+	accountDeletionRepo := repository.NewAccountDeletionRepository(dbPool, linker)
+	accountDeletionRepo.SetInteractions(interactionVault)
+	accountDeletions := service.NewAccountDeletionService(accountDeletionRepo, mediaService, hub)
+	interactionService := service.NewInteractionService(
+		repository.NewInteractionRepository(dbPool, interactionVault), interactionVault,
+		repository.NewInteractionBudget(rdb, middleware.NewAccountKeys(cfg.EmailHMACKey).Ref), authorityRepo, hub, inviteRepo, cfg.InteractionWrites)
 	webDeletions := service.NewWebDeletionService(repository.NewDeletionCodeRepository(rdb), userRepo,
 		repository.NewDeletionTicketRepository(rdb), accountDeletions, emailService, cfg.EmailHMACKey)
 
@@ -177,6 +213,7 @@ func main() {
 		backup:        backupHandler,
 		webDeletion:   webDeletionHandler,
 		safety:        safetyHandler,
+		interaction:   handler.NewInteractionHandler(interactionService),
 		ws:            wsHandler,
 		prekey:        prekeyHandler,
 		memberInvite:  memberInviteHandler,
@@ -216,6 +253,11 @@ func main() {
 		defer close(accountDeletionsDone)
 		accountDeletions.Run(cleanupCtx)
 	}()
+	interactionsDone := make(chan struct{})
+	go func() {
+		defer close(interactionsDone)
+		interactionService.Run(cleanupCtx)
+	}()
 	go webDeletions.RunMailer(cleanupCtx)
 	go hub.RunEviction(cleanupCtx, 30*time.Second, userRepo.InactiveAmong)
 
@@ -244,7 +286,7 @@ func main() {
 		// Cleanup gets a fresh budget if HTTP shutdown consumed its deadline
 		drainCtx, cancelDrain := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancelDrain()
-		for _, done := range []chan struct{}{pendingCleanupDone, avatarCleanupDone, coverCleanupDone, accountDeletionsDone} {
+		for _, done := range []chan struct{}{pendingCleanupDone, avatarCleanupDone, coverCleanupDone, accountDeletionsDone, interactionsDone} {
 			select {
 			case <-done:
 			case <-drainCtx.Done():

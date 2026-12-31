@@ -33,6 +33,7 @@ type routes struct {
 	backup       *handler.BackupHandler
 	webDeletion  *handler.WebDeletionHandler
 	safety       *handler.SafetyHandler
+	interaction  *handler.InteractionHandler
 	ws           *handler.WSHandler
 	prekey       *prekey.Handler
 	memberInvite *invite.Handler
@@ -47,6 +48,7 @@ func newRouter(cfg *config.Config, h routes) *mux.Router {
 
 	// Both routes send email, so one count per client network covers them
 	ipKeys := middleware.NewIPKeys(cfg.EmailHMACKey, cfg.ClientIPHeader)
+	accountKeys := middleware.NewAccountKeys(cfg.EmailHMACKey)
 	limitCodeEmails := h.limits.StrictMiddleware(ipKeys.For("code-email"), handler.MaxCodeEmailsPerAddress, handler.CodeEmailsWindow)
 	codeEmails := func(next http.HandlerFunc) http.Handler { return limitCodeEmails(next) }
 
@@ -151,6 +153,7 @@ func newRouter(cfg *config.Config, h routes) *mux.Router {
 	scoped.HandleFunc("/cover/confirm", h.cover.Confirm).Methods(http.MethodPost)
 	scoped.HandleFunc("/covers/{cid}/download-url", h.cover.DownloadURL).Methods(http.MethodPost)
 	scoped.HandleFunc("/members/{token}", h.album.RemoveAlbumMember).Methods(http.MethodDelete)
+	scoped.HandleFunc("/member-departures", h.album.Depart).Methods(http.MethodPost)
 	// Member token bundle fetch keeps rotation targets pseudonymous
 	scoped.Handle(
 		"/members/{token}/prekey-bundle",
@@ -182,6 +185,25 @@ func newRouter(cfg *config.Config, h routes) *mux.Router {
 			http.HandlerFunc(h.safety.Block),
 		),
 	).Methods(http.MethodPost)
+	scoped.HandleFunc("/interactions", h.interaction.List).Methods(http.MethodGet)
+	scoped.Handle(
+		"/interactions",
+		h.limits.StrictMiddleware(accountKeys.For("interaction-attempts"), handler.MaxInteractionAttempts, handler.InteractionLimiterWindow)(
+			http.HandlerFunc(h.interaction.Create),
+		),
+	).Methods(http.MethodPost)
+	scoped.Handle(
+		"/interactions/remove-by-author",
+		h.limits.StrictMiddleware(accountKeys.For("author-removals"), handler.MaxAuthorRemovals, handler.InteractionLimiterWindow)(
+			http.HandlerFunc(h.interaction.RemoveByAuthor),
+		),
+	).Methods(http.MethodPost)
+	scoped.Handle(
+		"/interactions/{item}",
+		h.limits.StrictMiddleware(accountKeys.For("interaction-deletes"), handler.MaxInteractionDeletes, handler.InteractionLimiterWindow)(
+			http.HandlerFunc(h.interaction.Delete),
+		),
+	).Methods(http.MethodDelete)
 	scoped.HandleFunc("/epoch", h.epoch.SetEpoch).Methods(http.MethodPost)
 	scoped.HandleFunc("/epoch", h.epoch.GetCurrent).Methods(http.MethodGet)
 	scoped.HandleFunc("/epoch/{n}/wrap", h.epoch.GetWrap).Methods(http.MethodGet)

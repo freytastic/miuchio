@@ -78,6 +78,8 @@ The server is configured with environment variables. `.env.example` lists the on
 | `EMAIL_FROM` | Sender address on a domain verified with Resend. Required outside dev |
 | `MIUCHIO_EMAIL_HMAC_KEY` | Keys the hash that stands in for email addresses. Required outside dev |
 | `MIUCHIO_USER_LINK_KEY` | Keys the encrypted link between accounts and album memberships. Required outside dev |
+| `MIUCHIO_INTERACTION_KEY` | Hides which photo and person a comment or heart belongs to in the database, base64 of exactly 32 bytes. They stay off without it |
+| `INTERACTION_WRITES` | `on` accepts new comments and hearts. `on` by default in dev and `off` elsewhere. Reading and deleting work either way |
 | `S3_ENDPOINT`, `S3_PUBLIC_ENDPOINT` | Storage address for the server, and the one used in links handed to phones. The second is optional when phones can reach the first |
 | `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET`, `S3_REGION`, `USE_PATH_STYLE` | Storage credentials and options |
 | `USER_STORAGE_QUOTA_MB`, `TOTAL_STORAGE_LIMIT_GB` | Upload limits per account and for the whole server, 1536 MB and 100 GB by default. `0` turns one off |
@@ -86,7 +88,13 @@ The server is configured with environment variables. `.env.example` lists the on
 | `MIN_ANDROID_BUILD`, `MIN_IOS_BUILD` | Oldest app build the server still answers, the `+N` in `client/pubspec.yaml`. Older ones get the update screen. `0`, the default, serves every build. Version 1.0.0 does not say its platform, so either setting above 1 refuses it on both |
 | `REVIEW_EMAIL`, `REVIEW_CODE` | A fixed sign in for app store reviewers. Off unless both are set, see `.env.example` for the required shape |
 
-Generate the two Miuchio keys with `openssl rand -base64 32`. Treat them like a database password and never change them on a server with real data: changing either one disconnects every existing account from its albums.
+Generate the three Miuchio keys with `openssl rand -base64 32`, a different one each. Treat them like a database password and never change them on a server with real data. Changing one of the first two disconnects every existing account from its albums, and changing `MIUCHIO_INTERACTION_KEY` makes every stored comment and heart unreadable.
+
+### Comments and hearts
+
+Each new database is tied to the key once, so a wrong key is noticed instead of writing rows nobody can read. With `APP_ENV=dev` the server does this itself when it starts, so `docker compose up --build -d` is all a local database needs, also after `docker compose down -v`.
+
+In production run `./main provision-interaction-key` once, after the migrations, with the same environment as the server. A running server notices within a minute. The command refuses a database that already has a key or any comments and hearts. Outside dev, set `INTERACTION_WRITES=on` once that is done.
 
 ## Tests
 

@@ -1,10 +1,14 @@
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:miuchio/data/models/album_model.dart';
 import 'package:miuchio/data/models/album_summary.dart';
 import 'package:miuchio/domain/account/account_deletion.dart';
+import 'package:miuchio/domain/account/leave_choice.dart';
 import 'package:miuchio/ui/providers/app_state.dart';
 import 'package:miuchio/ui/screens/account_deletion_screen.dart';
+import 'package:miuchio/ui/settings/keep_or_delete.dart';
+import 'package:miuchio/ui/settings/settings_copy.dart';
 import 'package:miuchio/ui/settings/settings_page.dart';
 import 'package:miuchio/ui/shelf/album_print.dart';
 import 'package:miuchio/ui/shelf/shelf_data.dart';
@@ -30,6 +34,7 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
   bool _changed = false;
   bool _deleting = false;
   final Set<String> _ticked = {};
+  LeaveChoice _choice = LeaveChoice.everything;
 
   @override
   void initState() {
@@ -50,6 +55,7 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
           .planFor(state.userId, _stamp(state.albums));
       if (!mounted) return;
       setState(() {
+        if (!_sameStaying(_plan, plan)) _choice = LeaveChoice.everything;
         _plan = plan;
         _ticked.retainWhere((id) => plan.shared.any((a) => a.albumId == id));
       });
@@ -58,22 +64,39 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
     }
   }
 
+  // Keeping was agreed to for these albums only
+  static bool _sameStaying(DeletionPlan? a, DeletionPlan b) =>
+      a != null &&
+      setEquals({for (final x in a.left) x.albumId},
+          {for (final x in b.left) x.albumId});
+
   bool get _ready {
     final plan = _plan;
     if (plan == null || _deleting) return false;
     return plan.shared.every((a) => _ticked.contains(a.albumId));
   }
 
-  Future<void> _delete() async {
+  // Everything a hold agrees to
+  (String, LeaveChoice) get _terms => (
+        ([
+          if (_plan case final plan?)
+            for (final a in plan.albums) '${a.albumId} ${a.outcome.name}'
+        ]..sort())
+            .join(','),
+        _choice,
+      );
+
+  Future<void> _delete((String, LeaveChoice) agreed) async {
     final plan = _plan;
-    if (plan == null || !_ready) return;
+    // A hold can finish before the rebuild that would have stopped it
+    if (plan == null || !_ready || agreed != _terms) return;
     final messenger = ScaffoldMessenger.of(context);
     final rootNav = Navigator.of(context, rootNavigator: true);
     setState(() => _deleting = true);
     // The deletion screen owns the outcome from here, including a lost response
     final result = await rootNav.push<DeletionResult>(MaterialPageRoute(
-      builder: (_) =>
-          AccountDeletionScreen(deletion: widget.deletion, plan: plan),
+      builder: (_) => AccountDeletionScreen(
+          deletion: widget.deletion, plan: plan, choice: _choice),
     ));
     if (!mounted) return;
     setState(() => _deleting = false);
@@ -97,6 +120,7 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
   @override
   Widget build(BuildContext context) {
     final plan = _plan;
+    final terms = _terms;
     final state = context.watch<AppState>();
     return SettingsPage(
       title: 'Delete account',
@@ -109,8 +133,8 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
           (Icons.logout_rounded, 'You leave every album someone else made.'),
           (
             Icons.photo_outlined,
-            'The photos you added there are deleted. Albums you already left '
-                'keep the ones you chose to keep.'
+            'You choose what happens to what you added there. Albums you '
+                'already left keep what you chose then.'
           ),
           (
             Icons.smartphone_outlined,
@@ -164,11 +188,29 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
               }),
             ),
         ],
+        if (plan != null && plan.solo.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 16),
+            child: Text(
+                SettingsCopy.going(plan.solo.length + plan.shared.length),
+                style: Warm.pageSoft),
+          ),
+        if (plan != null && plan.left.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 24),
+            child: DeletionChoices(
+              staying: plan.left.length,
+              choice: _choice,
+              onChanged:
+                  _deleting ? (_) {} : (c) => setState(() => _choice = c),
+            ),
+          ),
         const SizedBox(height: 36),
         _HoldToDelete(
           enabled: _ready,
           busy: _deleting,
-          onDone: _delete,
+          terms: terms,
+          onDone: () => _delete(terms),
         ),
         Padding(
           padding: const EdgeInsets.only(top: 10),
@@ -338,11 +380,13 @@ class _CoverState extends State<_Cover> {
 class _HoldToDelete extends StatefulWidget {
   final bool enabled;
   final bool busy;
+  final Object terms;
   final VoidCallback onDone;
 
   const _HoldToDelete({
     required this.enabled,
     required this.busy,
+    required this.terms,
     required this.onDone,
   });
 
@@ -361,11 +405,11 @@ class _HoldToDeleteState extends State<_HoldToDelete>
           widget.onDone();
         });
 
-  // A plan that changed under the finger needs a new hold
+  // A plan or choice that changed under the finger needs a new hold
   @override
   void didUpdateWidget(_HoldToDelete old) {
     super.didUpdateWidget(old);
-    if (old.enabled && !widget.enabled) _stop();
+    if (old.enabled && !widget.enabled || old.terms != widget.terms) _stop();
   }
 
   @override

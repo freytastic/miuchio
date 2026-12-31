@@ -1,9 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:miuchio/domain/interactions/photo_thread.dart';
 import 'package:miuchio/ui/theme/warm_tokens.dart';
+import 'package:miuchio/ui/widgets/photo_glyphs.dart';
 import 'package:miuchio/ui/widgets/pressable_scale.dart';
 
 import 'album_copy.dart';
+import 'photo_heart.dart';
+import 'photo_talk.dart';
 import 'safety_copy.dart';
+import 'talk_copy.dart';
+import 'talk_sheet.dart';
 
 // What you can do with a photo: your own or any as the owner you can delete,
 // otherwise you can ask the owner, their own photos included
@@ -14,7 +20,11 @@ enum PhotoAction { delete, ask, none }
 
 class PeekDock extends StatelessWidget {
   final PhotoAction action;
-  final VoidCallback onOpen;
+  // Null where the album has no hearts and comments
+  final PhotoThread? thread;
+  final VoidCallback onHeart;
+  final VoidCallback onHearts;
+  final VoidCallback onNotes;
   final VoidCallback onDetails;
   final VoidCallback onDelete;
   final VoidCallback onAsk;
@@ -22,7 +32,10 @@ class PeekDock extends StatelessWidget {
   const PeekDock({
     super.key,
     required this.action,
-    required this.onOpen,
+    this.thread,
+    required this.onHeart,
+    required this.onHearts,
+    required this.onNotes,
     required this.onDetails,
     required this.onDelete,
     required this.onAsk,
@@ -30,6 +43,7 @@ class PeekDock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final thread = this.thread;
     return Container(
       constraints: const BoxConstraints(maxWidth: 320),
       decoration: BoxDecoration(
@@ -39,42 +53,102 @@ class PeekDock extends StatelessWidget {
       ),
       child: Row(
         children: [
-          _TrayAction(
-            key: const Key('photo-peek-open'),
-            label: AlbumCopy.open,
-            icon: Icons.arrow_outward_rounded,
-            onTap: onOpen,
-          ),
-          const _TrayDivider(),
-          _TrayAction(
-            key: const Key('photo-peek-details'),
-            label: AlbumCopy.details,
-            icon: Icons.info_outline_rounded,
-            onTap: onDetails,
+          if (thread != null) ...[
+            Expanded(
+              child: ListenableBuilder(
+                listenable: thread,
+                builder: (_, __) => _hearts(thread),
+              ),
+            ),
+            const _TrayDivider(),
+            Expanded(
+              child: ListenableBuilder(
+                listenable: thread,
+                builder: (_, __) => _notes(thread.comments.length),
+              ),
+            ),
+            const _TrayDivider(),
+          ],
+          Expanded(
+            child: _TrayAction(
+              key: const Key('photo-peek-details'),
+              label: AlbumCopy.details,
+              glyph: const Icon(Icons.info_outline_rounded,
+                  size: 21, color: _trayInk),
+              onTap: onDetails,
+            ),
           ),
           if (action == PhotoAction.delete) ...[
             const _TrayDivider(),
-            _TrayAction(
-              key: const Key('photo-peek-delete'),
-              label: AlbumCopy.delete,
-              icon: Icons.delete_outline_rounded,
-              color: Warm.warnGlassSoft,
-              onTap: onDelete,
+            Expanded(
+              child: _TrayAction(
+                key: const Key('photo-peek-delete'),
+                label: AlbumCopy.delete,
+                glyph: const Icon(Icons.delete_outline_rounded,
+                    size: 21, color: Warm.warnGlassSoft),
+                color: Warm.warnGlassSoft,
+                onTap: onDelete,
+              ),
             ),
           ],
           if (action == PhotoAction.ask) ...[
             const _TrayDivider(),
-            _TrayAction(
-              key: const Key('photo-peek-ask'),
-              label: SafetyCopy.askOwner,
-              icon: Icons.flag_outlined,
-              onTap: onAsk,
+            Expanded(
+              child: _TrayAction(
+                key: const Key('photo-peek-ask'),
+                label: SafetyCopy.askOwner,
+                glyph:
+                    const Icon(Icons.flag_outlined, size: 21, color: _trayInk),
+                onTap: onAsk,
+              ),
             ),
           ],
         ],
       ),
     );
   }
+
+  // The heart takes taps for itself, the count under it opens who they are
+  Widget _hearts(PhotoThread thread) {
+    final count = TalkCopy.heartCount(thread.hearts.length);
+    return TalkWaiting(
+      waiting: !thread.canAct,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          HeartButton(
+            key: const Key('photo-peek-heart'),
+            on: thread.hearted,
+            count: thread.hearts.length,
+            size: 21,
+            color: _trayInk,
+            padding: const EdgeInsets.only(top: 13, bottom: 2),
+            onTap: thread.canAct ? onHeart : null,
+          ),
+          TalkTap(
+            key: const Key('photo-peek-hearts'),
+            label: '${TalkCopy.seeHearts}, $count',
+            onTap: onHearts,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(4, 3, 4, 11),
+              child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(count, style: Warm.trayLabel)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _notes(int count) => _TrayAction(
+        key: const Key('photo-peek-notes'),
+        label: count == 0 ? TalkCopy.notes : TalkCopy.noteCount(count),
+        said: '${TalkCopy.notesTitle}, $count',
+        glyph: const NotesGlyph(size: 21, color: _trayInk),
+        onTap: onNotes,
+      );
 }
 
 const _trayInk = Color(0xE0FFFFFF);
@@ -82,46 +156,43 @@ const _trayLine = Color(0x1FFFFFFF);
 
 class _TrayAction extends StatelessWidget {
   final String label;
-  final IconData icon;
+  // Read out in place of the label
+  final String? said;
+  final Widget glyph;
   final Color color;
   final VoidCallback onTap;
 
   const _TrayAction({
     super.key,
     required this.label,
-    required this.icon,
+    this.said,
+    required this.glyph,
     required this.onTap,
     this.color = _trayInk,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Expanded(
-      child: Semantics(
-        button: true,
-        label: label,
-        excludeSemantics: true,
-        child: PressableScale(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(4, 13, 4, 11),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(icon, size: 21, color: color),
-                const SizedBox(height: 5),
-                Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                    color: color,
-                  ),
-                ),
-              ],
-            ),
+    return Semantics(
+      button: true,
+      label: said ?? label,
+      excludeSemantics: true,
+      onTap: onTap,
+      child: PressableScale(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(4, 13, 4, 11),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              glyph,
+              const SizedBox(height: 5),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child:
+                    Text(label, style: Warm.trayLabel.copyWith(color: color)),
+              ),
+            ],
           ),
         ),
       ),
@@ -138,44 +209,6 @@ class _TrayDivider extends StatelessWidget {
       width: 1,
       height: 41,
       child: ColoredBox(color: _trayLine),
-    );
-  }
-}
-
-class PeekRoundButton extends StatelessWidget {
-  final String label;
-  final IconData icon;
-  final bool quiet;
-  final VoidCallback onTap;
-
-  const PeekRoundButton({
-    super.key,
-    required this.label,
-    required this.icon,
-    required this.onTap,
-    this.quiet = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
-      label: label,
-      child: PressableScale(
-        onTap: onTap,
-        child: Container(
-          width: 50,
-          height: 50,
-          decoration: BoxDecoration(
-            color: quiet ? const Color(0x14FFFFFF) : Warm.glassFill,
-            shape: BoxShape.circle,
-            border: Border.all(color: Warm.glassHairline),
-          ),
-          child: Icon(icon,
-              size: 21,
-              color: quiet ? const Color(0x9EFFFFFF) : const Color(0xD9FFFFFF)),
-        ),
-      ),
     );
   }
 }

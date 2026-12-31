@@ -10,6 +10,7 @@ import (
 	"github.com/freytastic/miuchio/internal/apierr"
 	"github.com/freytastic/miuchio/internal/middleware"
 	"github.com/freytastic/miuchio/internal/model"
+	"github.com/freytastic/miuchio/internal/repository"
 	"github.com/freytastic/miuchio/internal/service"
 	"github.com/freytastic/miuchio/internal/ws"
 	"github.com/google/uuid"
@@ -159,6 +160,9 @@ func (h *AlbumHandler) ListAlbums(w http.ResponseWriter, r *http.Request) {
 			"owner_removals":      ownerRemovalsJSON(a.Summary.OwnerRemovals),
 			"cover":               coverJSON(a.Cover),
 		}
+		if g := a.Summary.InteractionGeneration; g != nil {
+			out[i]["interaction_generation"] = *g
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(out)
@@ -211,6 +215,9 @@ func memberPreviewsJSON(in []model.MemberPreview) []map[string]any {
 		}
 		if len(m.NameCT) > 0 {
 			row["name_ct"] = base64.StdEncoding.EncodeToString(m.NameCT)
+		}
+		if len(m.TimeCT) > 0 {
+			row["time_ct"] = base64.StdEncoding.EncodeToString(m.TimeCT)
 		}
 		if m.Avatar != nil {
 			row["avatar"] = avatarJSON(m.Avatar)
@@ -387,58 +394,54 @@ func (h *AlbumHandler) RemoveAlbumMember(w http.ResponseWriter, r *http.Request)
 
 	deleteMedia := r.URL.Query().Get("delete_media") == "true"
 	res, err := h.albumService.RemoveMember(r.Context(), albumID, userID, targetToken, deleteMedia)
+	h.finishRemoval(w, r, albumID, targetToken, res, err)
+}
+
+func (h *AlbumHandler) finishRemoval(w http.ResponseWriter, r *http.Request, albumID uuid.UUID, targetToken []byte,
+	res *service.RemoveMemberResult, err error) {
 	if err != nil {
-		switch {
-		case errors.Is(err, service.ErrLastAdmin):
-			apierr.Write(w, r, apierr.Forbidden("cannot remove the last remaining admin; delete the album instead"))
-		case errors.Is(err, service.ErrMemberNotFound):
-			apierr.Write(w, r, apierr.NotFound("no such member in this album"))
-		case errors.Is(err, service.ErrCallerRevoked):
-			apierr.Write(w, r, apierr.MemberRevoked("your access to this album has been revoked"))
-		case errors.Is(err, service.ErrUnauthorized):
-			apierr.Write(w, r, apierr.Forbidden("only the admin can remove another member"))
-		default:
-			apierr.Write(w, r, apierr.Internal("failed to remove member").WithCause(err))
-		}
+		apierr.Write(w, r, removalErr(err))
 		return
 	}
-
 	if !res.AlreadyRevoked {
-		h.notifyRevoked(r.Context(), albumID, targetToken, res.DeletedMediaIDs)
+		h.notifyRevoked(r.Context(), albumID, targetToken, res.Media)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
 // Notification failures cannot roll back the committed revocation
-func (h *AlbumHandler) notifyRevoked(ctx context.Context, albumID uuid.UUID, removedToken []byte, mediaIDs []uuid.UUID) {
+func (h *AlbumHandler) notifyRevoked(ctx context.Context, albumID uuid.UUID, removedToken []byte, gone repository.MediaRemoval) {
 	if h.notifier == nil || h.resolver == nil {
 		return
 	}
-	tokens := [][]byte{removedToken}
+	var remaining [][]byte
 	if members, err := h.albumService.ListMembers(ctx, albumID); err == nil {
 		for _, m := range members {
 			if !m.Revoked {
-				tokens = append(tokens, m.MemberToken)
+				remaining = append(remaining, m.MemberToken)
 			}
 		}
 	}
-	users, err := h.resolver.UserIDsByMemberTokens(ctx, tokens)
-	if err != nil || len(users) == 0 {
-		return
+	emit := func(tokens [][]byte, typ string, payload map[string]any) {
+		if users, err := h.resolver.UserIDsByMemberTokens(ctx, tokens); err == nil && len(users) > 0 {
+			_ = h.notifier.EmitToUsers(ctx, users, typ, payload)
+		}
 	}
-	_ = h.notifier.EmitToUsers(ctx, users, ws.EventMemberRevoked, map[string]any{
+	emit(append([][]byte{removedToken}, remaining...), ws.EventMemberRevoked, map[string]any{
 		"album_id":     albumID.String(),
 		"member_token": base64.StdEncoding.EncodeToString(removedToken),
 	})
-	if len(mediaIDs) == 0 {
+	// What changes from here on is no longer theirs to hear about
+	if len(remaining) == 0 {
 		return
 	}
-	ids := make([]string, len(mediaIDs))
-	for i, id := range mediaIDs {
-		ids[i] = id.String()
+	if gone.InteractionGeneration > 0 {
+		emit(remaining, ws.EventInteractionsChanged, map[string]any{
+			"album_id":               albumID.String(),
+			"interaction_generation": gone.InteractionGeneration,
+		})
 	}
-	_ = h.notifier.EmitToUsers(ctx, users, ws.EventMediaDeleted, map[string]any{
-		"album_id":  albumID.String(),
-		"media_ids": ids,
-	})
+	if len(gone.MediaIDs) > 0 {
+		emit(remaining, ws.EventMediaDeleted, ws.MediaDeleted(albumID, gone.MediaIDs, gone.UploadIDs))
+	}
 }

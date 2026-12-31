@@ -167,7 +167,7 @@ func (e *deletionEnv) queued(t *testing.T, keys []string) int {
 
 func (e *deletionEnv) accept(t *testing.T) {
 	t.Helper()
-	if err := e.deletions.Accept(context.Background(), e.user, []uuid.UUID{e.shared}, e.receipt(t)); err != nil {
+	if err := e.deletions.Accept(context.Background(), e.user, []uuid.UUID{e.shared}, repository.DeletionChoices{}, e.receipt(t)); err != nil {
 		t.Fatalf("accept: %v", err)
 	}
 }
@@ -267,7 +267,7 @@ func TestAccountDeletion_PreflightDescribesEveryAlbum(t *testing.T) {
 func TestAccountDeletion_RefusesAPlanMissingASharedAlbum(t *testing.T) {
 	e := newDeletionEnv(t)
 	receipt := e.receipt(t)
-	err := e.deletions.Accept(context.Background(), e.user, nil, receipt)
+	err := e.deletions.Accept(context.Background(), e.user, nil, repository.DeletionChoices{}, receipt)
 	if !errors.Is(err, repository.ErrDeletionPlanStale) {
 		t.Fatalf("got %v, want ErrDeletionPlanStale", err)
 	}
@@ -621,11 +621,11 @@ func TestAccountDeletion_ReceiptProvesAcceptanceWithoutASession(t *testing.T) {
 	e := newDeletionEnv(t)
 	ctx := context.Background()
 	first, retry := e.receipt(t), e.receipt(t)
-	if err := e.deletions.Accept(ctx, e.user, []uuid.UUID{e.shared}, first); err != nil {
+	if err := e.deletions.Accept(ctx, e.user, []uuid.UUID{e.shared}, repository.DeletionChoices{}, first); err != nil {
 		t.Fatalf("accept: %v", err)
 	}
 	// A retry that raced the first request is recorded as well
-	if err := e.deletions.Accept(ctx, e.user, nil, retry); err != nil {
+	if err := e.deletions.Accept(ctx, e.user, nil, repository.DeletionChoices{}, retry); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
 	for _, r := range [][]byte{first, retry} {
@@ -657,7 +657,7 @@ func TestAccountDeletion_AbandonedReceiptCanNeverBeAccepted(t *testing.T) {
 			t.Fatalf("abandon: accepted=%v err=%v", accepted, err)
 		}
 	}
-	err := e.deletions.Accept(ctx, e.user, []uuid.UUID{e.shared}, receipt)
+	err := e.deletions.Accept(ctx, e.user, []uuid.UUID{e.shared}, repository.DeletionChoices{}, receipt)
 	if !errors.Is(err, repository.ErrReceiptAbandoned) {
 		t.Fatalf("late request: got %v, want ErrReceiptAbandoned", err)
 	}
@@ -673,7 +673,7 @@ func TestAccountDeletion_AbandonAfterAcceptanceReportsIt(t *testing.T) {
 	e := newDeletionEnv(t)
 	ctx := context.Background()
 	receipt := e.receipt(t)
-	if err := e.deletions.Accept(ctx, e.user, []uuid.UUID{e.shared}, receipt); err != nil {
+	if err := e.deletions.Accept(ctx, e.user, []uuid.UUID{e.shared}, repository.DeletionChoices{}, receipt); err != nil {
 		t.Fatalf("accept: %v", err)
 	}
 	accepted, err := e.deletions.AbandonReceipt(ctx, receipt)
@@ -700,7 +700,7 @@ func TestAccountDeletion_RaceBetweenAcceptAndAbandonHasOneWinner(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			acceptErr = e.deletions.Accept(ctx, e.user, []uuid.UUID{e.shared}, receipt)
+			acceptErr = e.deletions.Accept(ctx, e.user, []uuid.UUID{e.shared}, repository.DeletionChoices{}, receipt)
 		}()
 		go func() {
 			defer wg.Done()

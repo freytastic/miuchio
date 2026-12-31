@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:miuchio/data/models/album_model.dart';
+import 'package:miuchio/domain/account/leave_choice.dart';
 import 'package:miuchio/ui/album/album_copy.dart';
 import 'package:miuchio/ui/album/safety_copy.dart';
 import 'package:miuchio/ui/shelf/still_print.dart';
@@ -320,13 +321,12 @@ enum OwnerStart { deleteAsk, delete, successor }
 // What the owner chose: delete for everyone, or hand it to someone and leave
 class OwnerDecision {
   final PanelPerson? heir;
-  final bool deletePhotos;
+  final LeaveChoice choice;
 
   const OwnerDecision.delete()
       : heir = null,
-        deletePhotos = false;
-  const OwnerDecision.handOver(PanelPerson this.heir,
-      {required this.deletePhotos});
+        choice = const LeaveChoice();
+  const OwnerDecision.handOver(PanelPerson this.heir, this.choice);
 }
 
 Future<OwnerDecision?> askOwnerLeave(
@@ -337,7 +337,8 @@ Future<OwnerDecision?> askOwnerLeave(
   required int people,
   required List<PanelPerson> members,
   required YourPhotos yours,
-  required bool deleteByDefault,
+  required LeaveChoice usual,
+  required bool talk,
   required OwnerStart start,
 }) =>
     showPanel<OwnerDecision>(
@@ -349,7 +350,8 @@ Future<OwnerDecision?> askOwnerLeave(
         people: people,
         members: members,
         yours: yours,
-        deleteByDefault: deleteByDefault,
+        usual: usual,
+        talk: talk,
         start: start,
       ),
     );
@@ -363,7 +365,8 @@ class _Owner extends StatefulWidget {
   final int people;
   final List<PanelPerson> members;
   final YourPhotos yours;
-  final bool deleteByDefault;
+  final LeaveChoice usual;
+  final bool talk;
   final OwnerStart start;
 
   const _Owner({
@@ -373,7 +376,8 @@ class _Owner extends StatefulWidget {
     required this.people,
     required this.members,
     required this.yours,
-    required this.deleteByDefault,
+    required this.usual,
+    required this.talk,
     required this.start,
   });
 
@@ -399,11 +403,12 @@ class _OwnerState extends State<_Owner> {
       return LeaveContent(
         title: widget.title,
         yours: widget.yours,
-        deleteByDefault: widget.deleteByDefault,
+        usual: widget.usual,
+        talk: widget.talk,
         heir: heir.name,
         onBack: back,
-        onLeave: (del) => Navigator.of(context)
-            .pop(OwnerDecision.handOver(heir, deletePhotos: del)),
+        onLeave: (choice) =>
+            Navigator.of(context).pop(OwnerDecision.handOver(heir, choice)),
       );
     }
     final narrow = MediaQuery.sizeOf(context).width <= 369;
@@ -605,40 +610,47 @@ class YourPhotos {
   const YourPhotos(this.count, this.thumbs);
 }
 
-// Leaving, alone or after a handover, with what happens to your photos
-// Null when the panel closed, else whether your photos go too
-Future<bool?> askLeave(
+// Leaving, alone or after a handover, with what goes too
+// Null when the panel closed
+Future<LeaveChoice?> askLeave(
   BuildContext context, {
   required String title,
   required YourPhotos yours,
-  required bool deleteByDefault,
+  required LeaveChoice usual,
+  required bool talk,
   String? blockName,
 }) =>
-    showPanel<bool>(
+    showPanel<LeaveChoice>(
       context,
       (_) => LeaveContent(
         title: title,
         yours: yours,
-        deleteByDefault: deleteByDefault,
+        usual: usual,
+        talk: talk,
         blockName: blockName,
-        onLeave: (del) => Navigator.of(context, rootNavigator: true).pop(del),
+        onLeave: (choice) =>
+            Navigator.of(context, rootNavigator: true).pop(choice),
       ),
     );
 
 class LeaveContent extends StatefulWidget {
   final String title;
   final YourPhotos yours;
-  final bool deleteByDefault;
+  // What the setting says, this panel can differ for one album
+  final LeaveChoice usual;
+  // Whether this album has comments and hearts
+  final bool talk;
   final String? heir;
   final String? blockName;
   final VoidCallback? onBack;
-  final ValueChanged<bool> onLeave;
+  final ValueChanged<LeaveChoice> onLeave;
 
   const LeaveContent({
     super.key,
     required this.title,
     required this.yours,
-    required this.deleteByDefault,
+    required this.usual,
+    required this.talk,
     required this.onLeave,
     this.heir,
     this.blockName,
@@ -651,7 +663,7 @@ class LeaveContent extends StatefulWidget {
 
 class _LeaveContentState extends State<LeaveContent> {
   // Your setting decides even before your photos are counted
-  late bool _del = widget.deleteByDefault;
+  late LeaveChoice _choice = widget.usual;
 
   @override
   Widget build(BuildContext context) {
@@ -671,11 +683,15 @@ class _LeaveContentState extends State<LeaveContent> {
     ].join(' ');
     // Uncounted photos still go when the setting says so, the label just
     // doesn't promise any
-    final del = _del && n > 0;
+    final gone = AlbumCopy.goingToo(
+        photos: _choice.photos && n > 0,
+        talk: _choice.interactions && widget.talk);
     final main = blocking != null
-        ? (del ? AlbumCopy.blockLeaveDelete : AlbumCopy.blockAndLeave)
-        : del
-            ? AlbumCopy.leaveAndDelete
+        ? (gone == null
+            ? AlbumCopy.blockAndLeave
+            : AlbumCopy.blockLeaveDelete(gone))
+        : gone != null
+            ? AlbumCopy.leaveAndDelete(gone)
             : heir != null
                 ? AlbumCopy.transferAndLeave
                 : AlbumCopy.leaveAlbum;
@@ -718,32 +734,56 @@ class _LeaveContentState extends State<LeaveContent> {
                 ),
               ),
               KeepDeleteSegment(
-                delete: _del,
-                onChanged: (v) => setState(() => _del = v),
+                delete: _choice.photos,
+                onChanged: (v) =>
+                    setState(() => _choice = _choice.copyWith(photos: v)),
               ),
+              _Outcome(
+                  _choice.photos ? AlbumCopy.leaveDeletes : AlbumCopy.leaveKeeps),
+            ],
+            if (widget.talk) ...[
               Padding(
-                padding: const EdgeInsets.fromLTRB(2, 11, 2, 0),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 13 * 2.9),
-                  child: Text(
-                    _del ? AlbumCopy.leaveDeletes : AlbumCopy.leaveKeeps,
-                    style: Warm.axBody.copyWith(fontSize: 13),
-                  ),
-                ),
+                padding: EdgeInsets.only(top: n > 0 ? 14 : 24, bottom: 12),
+                child: Text(AlbumCopy.yourTalk, style: Warm.axRowTitle),
               ),
+              KeepDeleteSegment(
+                key: const Key('leave-talk'),
+                delete: _choice.interactions,
+                onChanged: (v) =>
+                    setState(() => _choice = _choice.copyWith(interactions: v)),
+              ),
+              _Outcome(_choice.interactions
+                  ? AlbumCopy.talkDeletes
+                  : AlbumCopy.talkKeeps(photosGo: _choice.photos)),
             ],
             PanelActions(
               quiet: AlbumCopy.stay,
               onQuiet: () => Navigator.of(context).maybePop(),
               main: main,
               mainKey: const Key('album-leave-confirm'),
-              onMain: () => widget.onLeave(_del),
+              onMain: () => widget.onLeave(_choice),
             ),
           ],
         ),
       ),
     );
   }
+}
+
+// Three lines held so the choice below never jumps
+class _Outcome extends StatelessWidget {
+  final String text;
+
+  const _Outcome(this.text);
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(2, 11, 2, 0),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 13 * 1.45 * 3),
+          child: Text(text, style: Warm.axBody.copyWith(fontSize: 13)),
+        ),
+      );
 }
 
 // Keep in album or Delete for all, the light thumb sliding under the pick

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:miuchio/data/models/album_summary.dart';
 
 import 'activity_event.dart';
@@ -8,6 +10,8 @@ class AlbumSnapshot {
   final int mediaCount;
   final int mediaGeneration;
   final List<String> memberTokens;
+  // When each was added, still sealed. Not kept with the snapshot
+  final Map<String, Uint8List> memberTimes;
   final String? myRole;
   final String? selfToken;
   final bool rotationRequired;
@@ -27,6 +31,7 @@ class AlbumSnapshot {
     required this.memberTokens,
     required this.myRole,
     required this.latestActivityAt,
+    this.memberTimes = const {},
     this.selfToken,
     this.rotationRequired = false,
     this.membersComplete = true,
@@ -35,6 +40,11 @@ class AlbumSnapshot {
     this.removalRequests = const [],
     this.ownerRemovals = const [],
   });
+
+  SealedAt? timeOf(String? token) {
+    final wire = memberTimes[token];
+    return token == null || wire == null ? null : (of: token, wire: wire);
+  }
 }
 
 // Reconstructs changes without network, storage, or hidden clocks
@@ -73,6 +83,7 @@ List<ActivityEvent> deriveActivity({
           id: 'invited:${album.albumId}:$seen',
           albumId: album.albumId,
           at: now,
+          sealedAt: album.timeOf(album.selfToken),
         ));
         out.addAll(_removedByOwner(album, const [], seen));
         continue;
@@ -109,7 +120,7 @@ List<ActivityEvent> deriveActivity({
         cover != before.coverId &&
         setBy != album.selfToken) {
       out.add(CoverChanged(
-        id: 'cover:${album.albumId}:$cover',
+        id: coverChangeId(album.albumId, cover),
         albumId: album.albumId,
         at: now,
         setBy: setBy,
@@ -140,6 +151,7 @@ List<ActivityEvent> deriveActivity({
         albumId: album.albumId,
         at: now,
         memberToken: token,
+        sealedAt: album.timeOf(token),
       ));
     }
     for (final token in was.difference(is_)) {
@@ -181,6 +193,9 @@ List<ActivityEvent> _removedByOwner(
     )
   ];
 }
+
+String coverChangeId(String albumId, String coverId) =>
+    'cover:$albumId:$coverId';
 
 String removalRequestId(String albumId, RemovalRequest r) =>
     'removal:$albumId:${r.id}';

@@ -29,6 +29,8 @@ class MediaRecord {
   final int? albumSeq;
   // Server id of this upload, null on rows cached before it was sent
   final String? uploadId;
+  // When it was added, sealed by the uploader. Null from an older app
+  final Uint8List? timeCt;
 
   const MediaRecord({
     required this.id,
@@ -48,6 +50,7 @@ class MediaRecord {
     this.thumbSha256,
     this.albumSeq,
     this.uploadId,
+    this.timeCt,
   });
 
   bool get hasThumb => thumbWrapNonce != null;
@@ -73,6 +76,7 @@ class MediaRecord {
         if (thumbSha256 != null) 'thumb_sha256': base64Encode(thumbSha256!),
         if (albumSeq != null) 'album_seq': albumSeq,
         if (uploadId != null) 'upload_id': uploadId,
+        if (timeCt != null) 'time_ct': base64Encode(timeCt!),
       };
 
   factory MediaRecord.fromJson(Map<String, dynamic> json) {
@@ -80,6 +84,7 @@ class MediaRecord {
     final thumbTag = json['thumb_wrap_tag_ct'] as String?;
     final thumbSz = json['thumb_size'];
     final thumbSha = json['thumb_sha256'] as String?;
+    final time = json['time_ct'] as String?;
     return MediaRecord(
       id: json['id'] as String,
       albumId: json['album_id'] as String,
@@ -98,7 +103,25 @@ class MediaRecord {
       thumbSha256: thumbSha == null ? null : base64Decode(thumbSha),
       albumSeq: (json['album_seq'] as num?)?.toInt(),
       uploadId: json['upload_id'] as String?,
+      timeCt: time == null ? null : base64Decode(time),
     );
+  }
+
+  // The same encrypted files under the same key, so a decoded image still fits
+  bool sameContent(MediaRecord o) =>
+      identical(this, o) ||
+      id == o.id &&
+          epochTag == o.epochTag &&
+          _same(blobSha256, o.blobSha256) &&
+          _same(thumbSha256, o.thumbSha256);
+
+  static bool _same(Uint8List? a, Uint8List? b) {
+    if (a == null || b == null) return a == b;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   Uint8List get mediaIdBytes =>

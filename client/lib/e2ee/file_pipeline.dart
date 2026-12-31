@@ -11,6 +11,7 @@ import 'package:uuid/uuid.dart';
 
 import 'album_keys.dart';
 import 'photo_clean.dart';
+import 'sealed_time.dart';
 
 export 'photo_clean.dart';
 
@@ -53,6 +54,7 @@ class UploadEnvelope {
   // Plaintext kept only in memory to seed the post upload cache
   final Uint8List? filePlaintext;
   final Uint8List? thumbPlaintext;
+  final Uint8List? timeCt;
 
   const UploadEnvelope({
     required this.mediaId,
@@ -70,6 +72,7 @@ class UploadEnvelope {
     this.thumbWrapTagCT,
     this.thumbSha256,
     this.thumbPlaintext,
+    this.timeCt,
   });
 
   bool get hasThumb => thumbCipherBytes != null;
@@ -282,6 +285,7 @@ abstract class FilePipeline {
     required Uint8List albumIdBytes,
     required int epoch,
     required EncryptedMedia media,
+    DateTime? now,
   }) async {
     if (albumIdBytes.length != _mediaIdLen) {
       throw ArgumentError(
@@ -329,7 +333,11 @@ abstract class FilePipeline {
       },
     );
 
+    final timeCt = await SealedTime.photo(media.mediaId)
+        .seal(aks, albumIdBytes, epoch, now ?? DateTime.now());
+
     return UploadEnvelope(
+      timeCt: timeCt,
       mediaId: media.mediaId,
       cipherBytes: media.cipherBytes,
       wrapNonce: wrapNonce,

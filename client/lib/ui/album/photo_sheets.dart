@@ -77,20 +77,45 @@ Future<bool> confirmSheet(
   required String key,
   required String title,
   required String body,
+  Widget? detail,
   required String confirm,
   required String cancel,
 }) async =>
-    await _paperSheet<bool>(
+    await confirmPick(context,
+        key: key,
+        title: title,
+        body: body,
+        detail: detail,
+        confirm: confirm,
+        cancel: cancel) ==
+    Confirmed.yes;
+
+enum Confirmed { yes, also }
+
+// The confirm sheet with room for a second, wider choice. Null keeps things
+// as they are
+Future<Confirmed?> confirmPick(
+  BuildContext context, {
+  required String key,
+  required String title,
+  required String body,
+  Widget? detail,
+  required String confirm,
+  String? also,
+  required String cancel,
+}) =>
+    _paperSheet<Confirmed>(
       context,
       (_) => _ConfirmSheet(
         keyPrefix: key,
         title: title,
         body: body,
+        detail: detail,
         confirm: confirm,
+        also: also,
         cancel: cancel,
       ),
-    ) ??
-    false;
+    );
 
 // Glass over the photo, which stays in view behind it
 Future<void> showPhotoDetails(
@@ -169,16 +194,34 @@ class _ConfirmSheet extends StatelessWidget {
   final String keyPrefix;
   final String title;
   final String body;
+  final Widget? detail;
   final String confirm;
+  final String? also;
   final String cancel;
 
   const _ConfirmSheet({
     required this.keyPrefix,
     required this.title,
     required this.body,
+    required this.detail,
     required this.confirm,
+    required this.also,
     required this.cancel,
   });
+
+  static Widget _quiet(String key, String label, VoidCallback onTap,
+          {Color? color}) =>
+      PressableScale(
+        key: Key(key),
+        onTap: onTap,
+        child: SizedBox(
+          height: 46,
+          child: Center(
+            child: Text(label,
+                style: Warm.acBtnQuiet.copyWith(fontSize: 15, color: color)),
+          ),
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -195,24 +238,21 @@ class _ConfirmSheet extends StatelessWidget {
             Text(title, style: Warm.cardTitle),
             const SizedBox(height: 6),
             Text(body, style: Warm.note),
+            if (detail != null)
+              Flexible(child: SingleChildScrollView(child: detail)),
             const SizedBox(height: 22),
             WarmButton(
               key: Key('$keyPrefix-confirm'),
               label: confirm,
-              onTap: () => Navigator.of(context).pop(true),
+              onTap: () => Navigator.of(context).pop(Confirmed.yes),
             ),
             const SizedBox(height: 6),
-            PressableScale(
-              key: Key('$keyPrefix-keep'),
-              onTap: () => Navigator.of(context).pop(false),
-              child: SizedBox(
-                height: 46,
-                child: Center(
-                  child: Text(cancel,
-                      style: Warm.acBtnQuiet.copyWith(fontSize: 15)),
-                ),
-              ),
-            ),
+            if (also case final also?)
+              _quiet('$keyPrefix-also', also,
+                  () => Navigator.of(context).pop(Confirmed.also),
+                  color: Warm.warn),
+            _quiet(
+                '$keyPrefix-keep', cancel, () => Navigator.of(context).pop()),
           ],
         ),
       ),

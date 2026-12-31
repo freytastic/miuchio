@@ -25,7 +25,8 @@ class _RecordingCache implements MediaCacheManager {
   final dropped = <String>[];
 
   @override
-  Future<void> markDeleted(String albumId, String mediaId) async =>
+  Future<void> markDeleted(String albumId, String mediaId,
+          [String? uploadId]) async =>
       dropped.add(mediaId);
 
   @override

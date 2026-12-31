@@ -35,6 +35,8 @@ type AlbumStore interface {
 	// Rechecks caller state and the last admin guard before revoking
 	RevokeMemberTx(ctx context.Context, albumID uuid.UUID, callerToken, targetToken []byte, media repository.DepartingMedia) (repository.Revocation, error)
 
+	DepartTx(ctx context.Context, d repository.Departure) (repository.Revocation, error)
+
 	HandoverTx(ctx context.Context, q repository.HandoverRequest) (repository.HandoverResult, error)
 	HandoverOutcome(ctx context.Context, operationID uuid.UUID) (uuid.UUID, byte, error)
 }
@@ -137,9 +139,9 @@ func (s *AlbumService) ListMembers(ctx context.Context, albumID uuid.UUID) ([]mo
 }
 
 type RemoveMemberResult struct {
-	TargetToken     []byte
-	AlreadyRevoked  bool
-	DeletedMediaIDs []uuid.UUID
+	TargetToken    []byte
+	AlreadyRevoked bool
+	Media          repository.MediaRemoval
 }
 
 // Revocation must commit before the client's recovery rotation begins
@@ -165,6 +167,17 @@ func (s *AlbumService) RemoveMember(ctx context.Context, albumID, callerUserID u
 		}
 	}
 	rev, err := s.albumRepo.RevokeMemberTx(ctx, albumID, callerToken, targetToken, media)
+	return s.departed(ctx, targetToken, rev, err)
+}
+
+// Depart leaves or removes with choices the caller spelled out. The repository
+// checks them against what the caller saw, under the album lock
+func (s *AlbumService) Depart(ctx context.Context, d repository.Departure) (*RemoveMemberResult, error) {
+	rev, err := s.albumRepo.DepartTx(ctx, d)
+	return s.departed(ctx, d.TargetToken, rev, err)
+}
+
+func (s *AlbumService) departed(ctx context.Context, targetToken []byte, rev repository.Revocation, err error) (*RemoveMemberResult, error) {
 	if err != nil {
 		switch {
 		case errors.Is(err, repository.ErrCallerRevoked):
@@ -184,9 +197,9 @@ func (s *AlbumService) RemoveMember(ctx context.Context, albumID, callerUserID u
 		s.cleaner.CleanupObjectKeys(ctx, rev.Media.Keys)
 	}
 	return &RemoveMemberResult{
-		TargetToken:     targetToken,
-		AlreadyRevoked:  rev.AlreadyRevoked,
-		DeletedMediaIDs: rev.Media.MediaIDs,
+		TargetToken:    targetToken,
+		AlreadyRevoked: rev.AlreadyRevoked,
+		Media:          rev.Media,
 	}, nil
 }
 

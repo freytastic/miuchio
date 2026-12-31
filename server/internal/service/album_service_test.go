@@ -35,6 +35,10 @@ func (m *removeMemberStore) RevokeMemberTx(ctx context.Context, albumID uuid.UUI
 	return repository.Revocation{Role: role, AlreadyRevoked: already}, err
 }
 
+func (m *removeMemberStore) DepartTx(context.Context, repository.Departure) (repository.Revocation, error) {
+	return repository.Revocation{}, nil
+}
+
 // unused AlbumStore methods
 func (m *removeMemberStore) CreateWithAdmin(context.Context, []byte, uuid.UUID) (*model.Album, []byte, error) {
 	return nil, nil, nil

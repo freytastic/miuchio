@@ -1,15 +1,21 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:miuchio/ui/theme/warm_tokens.dart';
 import 'package:miuchio/data/storage/media_cache_manager.dart';
 import 'package:miuchio/e2ee/media_record.dart';
 import 'package:miuchio/ui/album/album_copy.dart';
+import 'package:miuchio/ui/album/comments_panel.dart';
 import 'package:miuchio/ui/album/delete_photos_panel.dart';
-import 'package:miuchio/ui/album/peek_dock.dart';
+import 'package:miuchio/ui/album/peek_dock.dart' show PhotoAction;
 import 'package:miuchio/ui/album/photo_sheets.dart';
+import 'package:miuchio/ui/album/photo_talk.dart';
+import 'package:miuchio/ui/album/talk_copy.dart';
+import 'package:miuchio/ui/album/talk_sheet.dart';
 import 'package:miuchio/ui/widgets/encrypted_image.dart';
 import 'package:miuchio/ui/widgets/encrypted_thumbnail.dart';
+import 'package:miuchio/ui/widgets/pressable_scale.dart';
 
 // The album shows through only while a pull is under way, so the rest of the
 // time it is not painted, and a pull that closes fades the viewer out instead
@@ -55,6 +61,10 @@ class PhotoViewerScreen extends StatefulWidget {
   final String albumTitle;
   // Opened from the peek's Details: the details come up over the photo
   final bool startDetails;
+  // Null where the album has no hearts and comments
+  final PhotoTalk? talk;
+  final bool startComments;
+  final bool Function(MediaRecord record)? hasLeft;
 
   const PhotoViewerScreen({
     super.key,
@@ -62,6 +72,9 @@ class PhotoViewerScreen extends StatefulWidget {
     required this.initialIndex,
     required this.albumTitle,
     this.startDetails = false,
+    this.talk,
+    this.startComments = false,
+    this.hasLeft,
     required this.cache,
     required this.nameOf,
     required this.faceOf,
@@ -84,11 +97,26 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen>
   static const _pullClose = 110.0;
   static const _pullFlick = 600.0;
   static const _pullFade = 420.0;
+  // How far the photo makes way for its notes, as a share of the screen
+  static const _notesLift = 0.22;
 
   late final List<MediaRecord> _records = [...widget.records];
   late final PageController _pages =
       PageController(initialPage: widget.initialIndex);
   late int _index = widget.initialIndex;
+  late bool _openComments = widget.startComments;
+  late final TalkThreads? _threads = switch (widget.talk) {
+    final talk? => TalkThreads(talk.interactions),
+    _ => null,
+  };
+  TalkSheet? _sheet;
+  // How far up the notes are. The photo and the controls move with them, and
+  // the page never rebuilds for it
+  final ProxyAnimation _rise = ProxyAnimation(kAlwaysDismissedAnimation);
+  late final Animation<Offset> _lift = _rise.drive(
+      Tween(begin: Offset.zero, end: const Offset(0, -_notesLift)));
+  late final Animation<double> _clear = _rise.drive(Tween(begin: 1.0, end: 0.0)
+      .chain(CurveTween(curve: const Interval(0, 0.5))));
   // Shown on open, a tap leaves the photo alone on the screen
   bool _chrome = true;
   bool _zoomed = false;
@@ -96,6 +124,8 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen>
   // fingers lift and the zoom gets the gesture from the first touch
   int _fingers = 0;
   String? _lastDeleted;
+  // Photos that have painted, nobody reacts to one they have not seen
+  final Set<String> _painted = {};
   double _dragY = 0;
   // The photo follows a downward drag, so only the pull repaints, not the page
   final ValueNotifier<double> _pull = ValueNotifier(0);
@@ -126,14 +156,62 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen>
 
   @override
   void dispose() {
+    _sheet?.drop();
+    _threads?.dispose();
     _settle.dispose();
     _pull.dispose();
     _pages.dispose();
     super.dispose();
   }
 
-  String? _nameOf(MediaRecord r) =>
-      widget.isMine(r) ? AlbumCopy.you : widget.nameOf(r.uploaderToken);
+  String? _nameOf(MediaRecord r) => widget.isMine(r)
+      ? AlbumCopy.you
+      : widget.hasLeft?.call(r) ?? false
+          ? TalkCopy.formerMember
+          : widget.nameOf(r.uploaderToken);
+
+  void _paint(MediaRecord r) {
+    if (!mounted || !_painted.add(r.id)) return;
+    setState(() {});
+    if (r.id != _current.id) return;
+    _keepThreads();
+    if (_openComments) _notes()?.show();
+  }
+
+  bool _shows(MediaRecord r) =>
+      widget.imageBuilder != null || _painted.contains(r.id);
+
+  void _keepThreads() => _threads?.keep([
+        for (var i = _index - 1; i <= _index + 1; i++)
+          if (i >= 0 && i < _records.length) _records[i],
+      ]);
+
+  // Null while they are up already or the photo has not shown yet
+  TalkSheet? _notes() {
+    final talk = widget.talk;
+    final threads = _threads;
+    if (talk == null ||
+        threads == null ||
+        _sheet != null ||
+        !_shows(_current)) {
+      return null;
+    }
+    _openComments = false;
+    final thread = threads.of(_current);
+    unawaited(thread.refresh());
+    final sheet = _sheet = commentsSheet(context, thread: thread, talk: talk);
+    _rise.parent = sheet.at;
+    unawaited(sheet.closed.then((_) {
+      if (!mounted) return;
+      _sheet = null;
+      _rise.parent = kAlwaysDismissedAnimation;
+    }));
+    return sheet;
+  }
+
+  void _onHold() {
+    if (!_held && !_pulling) _notes()?.show();
+  }
 
   Future<void> _details() {
     final record = _current;
@@ -225,6 +303,7 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen>
       Navigator.of(context).maybePop();
       return;
     }
+    _keepThreads();
     if (_pages.hasClients) _pages.jumpToPage(_index);
     // A closing viewer leaves the restore to the grid
     if (await gone || !mounted || _records.isEmpty) return;
@@ -245,14 +324,16 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen>
       _records.insert(at, record);
       if (at < _index || (at == _index && !show)) _index++;
     });
+    _keepThreads();
     if (_pages.hasClients) _pages.jumpToPage(_index);
   }
 
   @override
   Widget build(BuildContext context) {
     // Bound decoded image memory by the display resolution
-    final media = MediaQuery.of(context);
-    final cap = (media.size.longestSide * media.devicePixelRatio).round();
+    final cap = (MediaQuery.sizeOf(context).longestSide *
+            MediaQuery.devicePixelRatioOf(context))
+        .round();
     if (_records.isEmpty) {
       return const Scaffold(backgroundColor: Colors.black);
     }
@@ -260,6 +341,8 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen>
     return Scaffold(
       backgroundColor: Colors.transparent,
       extendBodyBehindAppBar: true,
+      // The photo stays put under the keyboard of its notes
+      resizeToAvoidBottomInset: false,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         foregroundColor: Colors.white,
@@ -296,59 +379,79 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen>
                     child: child,
                   ),
                 ),
-                child: PageView.builder(
-                  key: const Key('photo-viewer-pages'),
-                  controller: _pages,
-                  // Let zoomed and pinched photos pan without changing pages
-                  physics: _held
-                      ? const NeverScrollableScrollPhysics()
-                      : const PageScrollPhysics(),
-                  itemCount: _records.length,
-                  onPageChanged: (i) => setState(() {
-                    _index = i;
-                    _zoomed = false;
-                  }),
-                  itemBuilder: (context, i) => _ZoomPage(
-                    key: ValueKey(_records[i].id),
-                    onTap: () => setState(() => _chrome = !_chrome),
-                    onZoom: (zoomed) {
-                      if (zoomed == _zoomed) return;
-                      setState(() {
-                        _zoomed = zoomed;
-                        if (zoomed) _chrome = false;
-                      });
-                    },
-                    child: widget.imageBuilder?.call(_records[i], cap) ??
-                        _FullPhoto(
-                          record: _records[i],
-                          cache: widget.cache,
-                          cacheWidth: cap,
-                        ),
+                child: SlideTransition(
+                  position: _lift,
+                  child: PageView.builder(
+                    key: const Key('photo-viewer-pages'),
+                    controller: _pages,
+                    // Let zoomed and pinched photos pan without changing pages
+                    physics: _held
+                        ? const NeverScrollableScrollPhysics()
+                        : const PageScrollPhysics(),
+                    itemCount: _records.length,
+                    onPageChanged: (i) => setState(() {
+                      _index = i;
+                      _zoomed = false;
+                      _openComments = false;
+                      _keepThreads();
+                    }),
+                    itemBuilder: (context, i) => _ZoomPage(
+                      key: ValueKey(_records[i].id),
+                      onTap: () => setState(() => _chrome = !_chrome),
+                      onHold: _onHold,
+                      onZoom: (zoomed) {
+                        if (zoomed == _zoomed) return;
+                        setState(() {
+                          _zoomed = zoomed;
+                          if (zoomed) _chrome = false;
+                        });
+                      },
+                      child: widget.imageBuilder?.call(_records[i], cap) ??
+                          _FullPhoto(
+                            record: _records[i],
+                            cache: widget.cache,
+                            cacheWidth: cap,
+                            onPaint: _paint,
+                          ),
+                    ),
                   ),
                 ),
               ),
             ),
           ),
-          _Chrome(
-            visible: _chrome && !_pulling,
-            top: _TopBar(
-              face: widget.faceOf(record.uploaderToken, 32),
-              name: _nameOf(record) ?? AlbumCopy.unknownMember,
-              day: formatPhotoDay(record.createdAt),
-              position: '${_index + 1} / ${_records.length}',
-            ),
-            bottom: _BottomBar(
-              strip: _records.length < 2
-                  ? null
-                  : _Strip(
-                      records: _records,
-                      index: _index,
-                      cache: widget.cache,
-                      onPick: (i) => _pages.jumpToPage(i),
+          FadeTransition(
+            opacity: _clear,
+            child: _Chrome(
+              visible: _chrome && !_pulling,
+              top: _TopBar(
+                face: widget.faceOf(record.uploaderToken, 32),
+                name: _nameOf(record) ?? AlbumCopy.unknownMember,
+                day: formatPhotoDay(record.createdAt),
+                position: '${_index + 1} / ${_records.length}',
+              ),
+              bottom: _BottomBar(
+                strip: _records.length < 2
+                    ? null
+                    : _Strip(
+                        records: _records,
+                        index: _index,
+                        cache: widget.cache,
+                        onPick: (i) => _pages.jumpToPage(i),
+                      ),
+                talk: switch (widget.talk) {
+                  final talk? => PhotoTalkRow(
+                      thread: _threads!.of(record),
+                      talk: talk,
+                      shown: _shows(record),
+                      onNotes: () => _notes()?.show(),
+                      onLift: () => _notes()?..lift(),
                     ),
-              canDelete: widget.actionFor(record) == PhotoAction.delete,
-              onDetails: _details,
-              onDelete: _delete,
+                  _ => null,
+                },
+                canDelete: widget.actionFor(record) == PhotoAction.delete,
+                onDetails: _details,
+                onDelete: _delete,
+              ),
             ),
           ),
         ],
@@ -361,11 +464,13 @@ class _FullPhoto extends StatefulWidget {
   final MediaRecord record;
   final MediaCacheManager cache;
   final int cacheWidth;
+  final ValueChanged<MediaRecord> onPaint;
 
   const _FullPhoto({
     required this.record,
     required this.cache,
     required this.cacheWidth,
+    required this.onPaint,
   });
 
   @override
@@ -385,6 +490,7 @@ class _FullPhotoState extends State<_FullPhoto> {
             record: widget.record,
             cache: widget.cache,
             fit: BoxFit.contain,
+            onFirstFrame: () => widget.onPaint(widget.record),
           ),
         AnimatedOpacity(
           opacity: _ready || !widget.record.hasThumb ? 1 : 0,
@@ -397,6 +503,7 @@ class _FullPhotoState extends State<_FullPhoto> {
             cacheWidth: widget.cacheWidth,
             onFirstFrame: () {
               if (mounted) setState(() => _ready = true);
+              widget.onPaint(widget.record);
             },
           ),
         ),
@@ -407,12 +514,14 @@ class _FullPhotoState extends State<_FullPhoto> {
 
 class _ZoomPage extends StatefulWidget {
   final VoidCallback onTap;
+  final VoidCallback onHold;
   final ValueChanged<bool> onZoom;
   final Widget child;
 
   const _ZoomPage({
     super.key,
     required this.onTap,
+    required this.onHold,
     required this.onZoom,
     required this.child,
   });
@@ -473,16 +582,26 @@ class _ZoomPageState extends State<_ZoomPage>
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: widget.onTap,
-      onDoubleTapDown: (d) => _tapAt = d.localPosition,
-      onDoubleTap: _onDoubleTap,
-      child: InteractiveViewer(
-        transformationController: _zoom,
-        minScale: 1,
-        maxScale: 4,
-        onInteractionEnd: (_) => widget.onZoom(_isZoomed),
-        child: SizedBox.expand(child: widget.child),
+    return RawGestureDetector(
+      gestures: {
+        LongPressGestureRecognizer:
+            GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
+          () => LongPressGestureRecognizer(
+              duration: const Duration(milliseconds: 450)),
+          (r) => r.onLongPress = widget.onHold,
+        ),
+      },
+      child: GestureDetector(
+        onTap: widget.onTap,
+        onDoubleTapDown: (d) => _tapAt = d.localPosition,
+        onDoubleTap: _onDoubleTap,
+        child: InteractiveViewer(
+          transformationController: _zoom,
+          minScale: 1,
+          maxScale: 4,
+          onInteractionEnd: (_) => widget.onZoom(_isZoomed),
+          child: SizedBox.expand(child: widget.child),
+        ),
       ),
     );
   }
@@ -613,12 +732,14 @@ class _TopBar extends StatelessWidget {
 
 class _BottomBar extends StatelessWidget {
   final Widget? strip;
+  final Widget? talk;
   final bool canDelete;
   final VoidCallback onDetails;
   final VoidCallback onDelete;
 
   const _BottomBar({
     required this.strip,
+    required this.talk,
     required this.canDelete,
     required this.onDetails,
     required this.onDelete,
@@ -632,31 +753,72 @@ class _BottomBar extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (strip != null) ...[strip!, const SizedBox(height: 18)],
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              PeekRoundButton(
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Row(children: [
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  heightFactor: 1,
+                  child: talk == null
+                      ? null
+                      : FittedBox(fit: BoxFit.scaleDown, child: talk),
+                ),
+              ),
+              _BarIcon(
                 key: const Key('photo-viewer-details'),
                 label: AlbumCopy.details,
                 icon: Icons.info_outline_rounded,
+                color: Warm.talkInk,
                 onTap: onDetails,
               ),
-              if (canDelete) ...[
-                const SizedBox(width: 18),
-                PeekRoundButton(
+              if (canDelete)
+                _BarIcon(
                   key: const Key('photo-peek-delete'),
                   label: AlbumCopy.delete,
                   icon: Icons.delete_outline_rounded,
-                  quiet: true,
+                  color: const Color(0x9EFFFFFF),
+                  ground: const Color(0x14FFFFFF),
                   onTap: onDelete,
                 ),
-              ],
-            ],
+            ]),
           ),
         ],
       ),
     );
   }
+}
+
+class _BarIcon extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final Color color;
+  final Color ground;
+  final VoidCallback onTap;
+
+  const _BarIcon({
+    super.key,
+    required this.label,
+    required this.icon,
+    required this.color,
+    this.ground = Colors.transparent,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        button: true,
+        label: label,
+        child: PressableScale(
+          onTap: onTap,
+          child: Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(color: ground, shape: BoxShape.circle),
+            child: Icon(icon, size: 21, color: color),
+          ),
+        ),
+      );
 }
 
 // Every photo of the album as a small frame, the current one lifted and

@@ -9,6 +9,7 @@ import (
 
 	"github.com/freytastic/miuchio/internal/middleware"
 	"github.com/freytastic/miuchio/internal/model"
+	"github.com/freytastic/miuchio/internal/repository"
 	"github.com/freytastic/miuchio/internal/service"
 	"github.com/google/uuid"
 )
@@ -21,7 +22,7 @@ func (s *stubUserStore) GetByID(ctx context.Context, id uuid.UUID) (*model.User,
 	return s.getByIDFn(ctx, id)
 }
 
-func (s *stubUserStore) SetDeleteMediaOnLeave(context.Context, uuid.UUID, bool) error {
+func (s *stubUserStore) SetLeavePreferences(context.Context, uuid.UUID, repository.LeavePreferences) error {
 	return nil
 }
 

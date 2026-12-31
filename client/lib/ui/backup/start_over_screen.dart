@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:miuchio/domain/account/account_deletion.dart';
+import 'package:miuchio/domain/account/leave_choice.dart';
 import 'package:miuchio/ui/backup/backup_copy.dart';
 import 'package:miuchio/ui/backup/backup_parts.dart';
 import 'package:miuchio/ui/screens/account_deletion_screen.dart';
+import 'package:miuchio/ui/settings/keep_or_delete.dart';
 import 'package:miuchio/ui/theme/warm_tokens.dart';
 import 'package:miuchio/ui/widgets/warm_button.dart';
 import 'package:provider/provider.dart';
@@ -24,6 +26,7 @@ class _StartOverScreenState extends State<StartOverScreen> {
   // The plan moved after it was shown, so it is shown again before deleting
   bool _changed = false;
   bool _deleting = false;
+  LeaveChoice _choice = LeaveChoice.everything;
 
   @override
   void initState() {
@@ -35,6 +38,7 @@ class _StartOverScreenState extends State<StartOverScreen> {
     setState(() {
       _failed = false;
       _plan = null;
+      _choice = LeaveChoice.everything;
     });
     try {
       final plan = await _deletion.plan();
@@ -51,7 +55,8 @@ class _StartOverScreenState extends State<StartOverScreen> {
     setState(() => _deleting = true);
     // The deletion screen owns the outcome from here, including a lost response
     final result = await root.push<DeletionResult>(MaterialPageRoute(
-      builder: (_) => AccountDeletionScreen(deletion: _deletion, plan: plan),
+      builder: (_) => AccountDeletionScreen(
+          deletion: _deletion, plan: plan, choice: _choice),
     ));
     if (!mounted) return;
     setState(() => _deleting = false);
@@ -102,6 +107,16 @@ class _StartOverScreenState extends State<StartOverScreen> {
             tail: null,
           ),
         ]),
+        if (plan != null && plan.left.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(2, 28, 2, 12),
+            child: DeletionChoices(
+              staying: plan.left.length,
+              choice: _choice,
+              onChanged:
+                  _deleting ? (_) {} : (c) => setState(() => _choice = c),
+            ),
+          ),
         if (_failed)
           Padding(
             padding: const EdgeInsets.only(top: 12),

@@ -49,6 +49,8 @@ abstract class DebugLogCopy {
         DebugEvent.liveDropped => 'Live updates disconnected',
         DebugEvent.keystoreFailed => 'Secure storage error',
         DebugEvent.albumBlocked => 'Album update blocked by a security check',
+        DebugEvent.interactionsFailed => 'Hearts and comments error',
+        DebugEvent.activityFailed => 'Activity error',
         DebugEvent.backupFailed => 'Backup didn’t save',
       };
 

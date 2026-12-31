@@ -31,6 +31,8 @@ type Media struct {
 	ThumbWrapTagCT []byte `json:"thumb_wrap_tag_ct,omitempty"`
 	ThumbSize      *int64 `json:"thumb_size,omitempty"`
 	ThumbSHA256    []byte `json:"thumb_sha256,omitempty"`
+	// When it was added, sealed by the uploader. Null from an older app
+	TimeCT []byte `json:"-"`
 }
 
 type MediaWithURL struct {

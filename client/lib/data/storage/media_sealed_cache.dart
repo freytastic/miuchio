@@ -50,21 +50,68 @@ const String _createCovers = '''
 ''';
 
 // Server confirmed deletions. Unlike invalidate, which only frees space, no
-// later write can restore these, even after a restart. Media IDs are never
-// reused, so a mark cannot hide a real photo
-const String _createDeletedMedia = '''
-  CREATE TABLE deleted_media (
-    media_id   TEXT PRIMARY KEY,
+// later write can restore these, even after a restart. A mark names the upload
+// so it cannot hide a later one, an empty upload_id covers them all
+const String _createDeletedUploads = '''
+  CREATE TABLE deleted_uploads (
+    media_id   TEXT NOT NULL,
+    upload_id  TEXT NOT NULL,
     album_id   TEXT NOT NULL,
-    deleted_at INTEGER NOT NULL
+    deleted_at INTEGER NOT NULL,
+    PRIMARY KEY (media_id, upload_id)
   )
 ''';
 
 // Any listing or download that could carry a deleted photo is long finished
 const Duration _deletedMarkLifetime = Duration(days: 30);
 
-const String _notDeleted =
-    'NOT EXISTS (SELECT 1 FROM deleted_media WHERE media_id = ?)';
+const String _notDeleted = 'NOT EXISTS (SELECT 1 FROM deleted_uploads '
+    "WHERE media_id = ? AND (upload_id = '' OR ? = '' OR upload_id = ?))";
+
+List<Object?> _marksOf(String mediaId, String? uploadId) =>
+    [mediaId, uploadId ?? '', uploadId ?? ''];
+
+// Which upload a row's files belong to, compared before the row is replaced
+// Previews leave out the upload and the full file's hash
+String _identityOf(MediaRecord r) => [
+      r.epochTag,
+      r.thumbSha256 == null ? '-' : base64.encode(r.thumbSha256!),
+      r.uploadId ?? '',
+      if (r.blobSha256.any((b) => b != 0)) base64.encode(r.blobSha256) else '',
+    ].join('|');
+
+bool _replaces(String now, String? was) {
+  if (was == null || now == was) return false;
+  final a = now.split('|'), b = was.split('|');
+  bool known(int i) => a[i].isNotEmpty && b[i].isNotEmpty;
+  return a[0] != b[0] ||
+      a[1] != b[1] ||
+      known(2) && a[2] != b[2] ||
+      known(3) && a[3] != b[3];
+}
+
+// An upload unknown on either side never counts as another one
+bool _isOtherUpload(String? identity, String? uploadId) {
+  final held = identity?.split('|')[2] ?? '';
+  return uploadId != null && held.isNotEmpty && held != uploadId;
+}
+
+// Rows written before the column hold only the record
+String? _storedIdentity(Map<String, Object?> row) {
+  final identity = row['identity'] as String;
+  if (identity.isNotEmpty) return identity;
+  final json = row['legacy'] as String?;
+  if (json == null || json.length <= 2) return null;
+  try {
+    return _identityOf(
+        MediaRecord.fromJson(jsonDecode(json) as Map<String, dynamic>));
+  } catch (_) {
+    return null;
+  }
+}
+
+const String _identityColumns = 'media_id, identity, '
+    "CASE WHEN identity = '' THEN record_json END AS legacy";
 
 class MediaSealedCache
     implements MediaCatalog, AlbumCatalog, AlbumCleanupStore {
@@ -105,7 +152,7 @@ class MediaSealedCache
     if (!durable.existsSync()) durable.createSync(recursive: true);
     final db = await openDatabase(
       p.join(durable.path, 'records.db'),
-      version: 7,
+      version: 8,
       onCreate: (db, _) async {
         await db.execute('''
           CREATE TABLE media_records (
@@ -115,7 +162,8 @@ class MediaSealedCache
             blob_bytes  INTEGER NOT NULL DEFAULT 0,
             thumb_bytes INTEGER NOT NULL DEFAULT 0,
             last_access INTEGER NOT NULL,
-            sort_index  INTEGER NOT NULL DEFAULT 0
+            sort_index  INTEGER NOT NULL DEFAULT 0,
+            identity    TEXT NOT NULL DEFAULT ''
           )
         ''');
         await db.execute(
@@ -125,7 +173,7 @@ class MediaSealedCache
         await db.execute(_createCovers);
         await db.execute(_createAlbums);
         await db.execute(_createAlbumCleanup);
-        await db.execute(_createDeletedMedia);
+        await db.execute(_createDeletedUploads);
       },
       onUpgrade: (db, from, to) async {
         if (from < 2) await db.execute(_createCovers);
@@ -140,7 +188,16 @@ class MediaSealedCache
           await db.execute('ALTER TABLE album_cleanup '
               'ADD COLUMN version INTEGER NOT NULL DEFAULT 0');
         }
-        if (from < 7) await db.execute(_createDeletedMedia);
+        if (from < 8) {
+          await db.execute(_createDeletedUploads);
+          await db.execute('ALTER TABLE media_records '
+              "ADD COLUMN identity TEXT NOT NULL DEFAULT ''");
+        }
+        if (from == 7) {
+          await db.execute('INSERT INTO deleted_uploads '
+              "SELECT media_id, '', album_id, deleted_at FROM deleted_media");
+          await db.execute('DROP TABLE deleted_media');
+        }
       },
     );
     final cache = MediaSealedCache._(
@@ -151,6 +208,7 @@ class MediaSealedCache
   }
 
   Future<void> close() async {
+    await Future.wait(_rebinds.toList());
     await _flushTouches();
     await _db.close();
   }
@@ -279,9 +337,10 @@ class MediaSealedCache
   static bool _isBlobFile(String path) =>
       path.endsWith('.kec') || path.endsWith('.bin') || path.endsWith('.tmp');
 
-  Uint8List _aad(MediaCacheKey k) => Uint8List.fromList(
+  Uint8List _aad(MediaCacheKey k, {bool bound = true}) => Uint8List.fromList(
         utf8.encode(k.mediaId) +
-            utf8.encode(k.asset == CacheAsset.thumb ? 'thumb' : 'file'),
+            utf8.encode(k.asset == CacheAsset.thumb ? 'thumb' : 'file') +
+            utf8.encode(bound ? k.digest : ''),
       );
 
   // Thumbnails stay durable for offline rendering
@@ -335,8 +394,13 @@ class MediaSealedCache
   Future<void> reconcileAlbum(String albumId, List<MediaRecord> records) async {
     final clears = _clears[albumId];
     final keep = {for (final r in records) r.id};
-    final existing = await _db.query('media_records',
-        columns: ['media_id'], where: 'album_id = ?', whereArgs: [albumId]);
+    final existing = await _db.rawQuery(
+        'SELECT $_identityColumns FROM media_records WHERE album_id = ?',
+        [albumId]);
+    final was = {
+      for (final row in existing)
+        row['media_id'] as String: _storedIdentity(row),
+    };
 
     final now = DateTime.now().millisecondsSinceEpoch;
     await _db.transaction((txn) async {
@@ -344,46 +408,65 @@ class MediaSealedCache
       for (var i = 0; i < records.length; i++) {
         final r = records[i];
         final json = jsonEncode(r.toJson());
+        final identity = _identityOf(r);
         await txn.rawInsert(
           'INSERT OR IGNORE INTO media_records '
-          '(media_id, album_id, record_json, last_access, sort_index) '
-          'SELECT ?, ?, ?, ?, ? WHERE $_notDeleted',
-          [r.id, albumId, json, now, i, r.id],
+          '(media_id, album_id, record_json, last_access, sort_index, identity) '
+          'SELECT ?, ?, ?, ?, ?, ? WHERE $_notDeleted',
+          [r.id, albumId, json, now, i, identity, ..._marksOf(r.id, r.uploadId)],
         );
         // A listing is not a view, so it must not refresh the LRU timestamp
-        await txn.rawUpdate(
+        final updated = await txn.rawUpdate(
           'UPDATE media_records SET album_id = ?, record_json = ?, '
-          'sort_index = ? WHERE media_id = ?',
-          [albumId, json, i, r.id],
+          'sort_index = ?, identity = ? WHERE media_id = ? AND $_notDeleted',
+          [albumId, json, i, identity, r.id, ..._marksOf(r.id, r.uploadId)],
         );
+        if (updated > 0 && _replaces(identity, was[r.id])) {
+          await _dropFiles(txn, r.id);
+        }
       }
     });
 
-    for (final row in existing) {
-      final id = row['media_id'] as String;
+    for (final id in was.keys) {
       if (!keep.contains(id)) await invalidate(id);
     }
   }
 
   // Preserve byte accounting without REPLACE or API 30 only UPSERT syntax
-  Future<void> writeRecord(MediaRecord r) async {
+  Future<void> writeRecord(MediaRecord r) => _writeRecord(r, replace: true);
+
+  // A finished download may not take the slot back from a newer upload, false
+  // then means its bytes must not be written either
+  Future<bool> fillRecord(MediaRecord r) => _writeRecord(r, replace: false);
+
+  Future<bool> _writeRecord(MediaRecord r, {required bool replace}) async {
     final json = jsonEncode(r.toJson());
+    final identity = _identityOf(r);
     final now = DateTime.now().millisecondsSinceEpoch;
-    await _db.transaction((txn) async {
+    final marks = _marksOf(r.id, r.uploadId);
+    return _db.transaction((txn) async {
+      final rows = await txn.rawQuery(
+          'SELECT $_identityColumns FROM media_records WHERE media_id = ?',
+          [r.id]);
+      final replaced = rows.isNotEmpty &&
+          _replaces(identity, _storedIdentity(rows.first));
+      if (replaced && !replace) return false;
       // New arrivals stay first until the next server reconciliation
       await txn.rawInsert(
         'INSERT OR IGNORE INTO media_records '
-        '(media_id, album_id, record_json, last_access, sort_index) '
+        '(media_id, album_id, record_json, last_access, sort_index, identity) '
         'SELECT ?, ?, ?, ?, '
         'COALESCE((SELECT MIN(sort_index) - 1 FROM media_records '
-        'WHERE album_id = ?), -1) WHERE $_notDeleted',
-        [r.id, r.albumId, json, now, r.albumId, r.id],
+        'WHERE album_id = ?), -1), ? WHERE $_notDeleted',
+        [r.id, r.albumId, json, now, r.albumId, identity, ...marks],
       );
-      await txn.rawUpdate(
+      final updated = await txn.rawUpdate(
         'UPDATE media_records SET album_id = ?, record_json = ?, '
-        'last_access = ? WHERE media_id = ?',
-        [r.albumId, json, now, r.id],
+        'last_access = ?, identity = ? WHERE media_id = ? AND $_notDeleted',
+        [r.albumId, json, now, identity, r.id, ...marks],
       );
+      if (updated > 0 && replaced) await _dropFiles(txn, r.id);
+      return updated > 0;
     });
   }
 
@@ -399,7 +482,14 @@ class MediaSealedCache
         'SELECT ?, ?, ?, ?, '
         'COALESCE((SELECT MIN(sort_index) - 1 FROM media_records '
         'WHERE album_id = ?), -1) WHERE $_notDeleted',
-        [r.id, r.albumId, json, now, r.albumId, r.id],
+        [
+          r.id,
+          r.albumId,
+          json,
+          now,
+          r.albumId,
+          ..._marksOf(r.id, r.uploadId),
+        ],
       );
       await txn.rawUpdate(
         "UPDATE media_records SET record_json = ?, last_access = ?, "
@@ -421,18 +511,59 @@ class MediaSealedCache
       return null;
     }
     try {
-      final pt = await Trace.measure('media.l2Open',
-          () => Aead.decrypt(wire: wire, key: _cacheKey, aad: _aad(k)));
+      final pt = await Trace.measure('media.l2Open', () => _open(k, wire));
       _touch(k.mediaId);
       return pt;
     } on AeadAuthFailed {
-      // Tampered or sealed under another key, purge and miss
-      await invalidate(k.mediaId);
+      // Another upload's file, tampered or sealed under another key
+      await _dropAsset(k.mediaId, k.asset);
       return null;
     } on FormatException {
-      await invalidate(k.mediaId);
+      await _dropAsset(k.mediaId, k.asset);
       return null;
     }
+  }
+
+  Future<Uint8List> _open(MediaCacheKey k, Uint8List wire) async {
+    try {
+      return await Aead.decrypt(wire: wire, key: _cacheKey, aad: _aad(k));
+    } on AeadAuthFailed {
+      if (k.digest.isEmpty || !await _rowNames(k)) rethrow;
+    }
+    // Sealed before digests were bound. Its row names the upload it came from,
+    // and a row that changes drops its files, so it can be sealed again
+    final pt = await Aead.decrypt(
+        wire: wire, key: _cacheKey, aad: _aad(k, bound: false));
+    late final Future<void> rebind;
+    rebind = _rebind(k, pt)
+        .catchError((_) {})
+        .whenComplete(() => _rebinds.remove(rebind));
+    _rebinds.add(rebind);
+    return pt;
+  }
+
+  Future<bool> _rowNames(MediaCacheKey k) async {
+    final rows = await _db.rawQuery(
+        'SELECT $_identityColumns FROM media_records WHERE media_id = ?',
+        [k.mediaId]);
+    final identity = rows.isEmpty ? null : _storedIdentity(rows.first);
+    return identity?.split('|')[k.asset == CacheAsset.thumb ? 1 : 3] ==
+        k.digest;
+  }
+
+  // Wipes wait for these, and a file deleted meanwhile stays deleted
+  final Set<Future<void>> _rebinds = {};
+
+  Future<void> _rebind(MediaCacheKey k, Uint8List plaintext) async {
+    final sealed = await Aead.encrypt(
+        version: kVerAesGcm,
+        key: _cacheKey,
+        plaintext: plaintext,
+        aad: _aad(k));
+    final f = _blobFile(k);
+    final tmp = File('${f.path}.tmp');
+    await tmp.writeAsBytes(sealed, flush: true);
+    f.existsSync() ? tmp.renameSync(f.path) : tmp.deleteSync();
   }
 
   Future<void> writeBlob(MediaCacheKey k, Uint8List plaintext) async {
@@ -449,9 +580,9 @@ class MediaSealedCache
     final now = DateTime.now().millisecondsSinceEpoch;
     // Atomically create the row and update its asset size
     final deleted = await _db.transaction((txn) async {
-      final gone = await txn.rawQuery(
-          'SELECT 1 FROM deleted_media WHERE media_id = ?', [k.mediaId]);
-      if (gone.isNotEmpty) return true;
+      final live = await txn.rawQuery(
+          'SELECT 1 WHERE $_notDeleted', _marksOf(k.mediaId, k.uploadId));
+      if (live.isEmpty) return true;
       await txn.rawInsert(
         'INSERT OR IGNORE INTO media_records '
         "(media_id, album_id, record_json, last_access) VALUES (?, ?, '{}', ?)",
@@ -535,6 +666,14 @@ class MediaSealedCache
         where: 'media_id = ?', whereArgs: [mediaId]);
   }
 
+  // Before the row that replaces theirs commits, so a crash in between leaves
+  // a row without files and never one with another upload's
+  Future<void> _dropFiles(Transaction txn, String mediaId) async {
+    _deleteFiles(mediaId);
+    await txn.update('media_records', {'blob_bytes': 0, 'thumb_bytes': 0},
+        where: 'media_id = ?', whereArgs: [mediaId]);
+  }
+
   // Replace a cover registry atomically to prevent stale interleaving
   Future<void> setCovers(String albumId, List<String> mediaIds) async {
     await _db.transaction((txn) async {
@@ -544,7 +683,7 @@ class MediaSealedCache
         await txn.rawInsert(
           'INSERT OR REPLACE INTO album_covers (album_id, media_id, slot) '
           'SELECT ?, ?, ? WHERE $_notDeleted',
-          [albumId, mediaIds[i], i, mediaIds[i]],
+          [albumId, mediaIds[i], i, ..._marksOf(mediaIds[i], null)],
         );
       }
     });
@@ -570,19 +709,35 @@ class MediaSealedCache
   }
 
   // Throws only when the mark did not save. A file that fails to delete here
-  // is left to the sweep on the next open
-  Future<void> markDeleted(String albumId, String mediaId) async {
-    await _db.transaction((txn) async {
+  // is left to the sweep on the next open. A later upload that took the id
+  // keeps its row, cover and files
+  Future<void> markDeleted(String albumId, String mediaId,
+      [String? uploadId]) async {
+    final dropped = await _db.transaction((txn) async {
       await txn.rawInsert(
-        'INSERT OR IGNORE INTO deleted_media (media_id, album_id, deleted_at) '
-        'VALUES (?, ?, ?)',
-        [mediaId, albumId, DateTime.now().millisecondsSinceEpoch],
+        'INSERT OR IGNORE INTO deleted_uploads '
+        '(media_id, upload_id, album_id, deleted_at) VALUES (?, ?, ?, ?)',
+        [
+          mediaId,
+          uploadId ?? '',
+          albumId,
+          DateTime.now().millisecondsSinceEpoch,
+        ],
       );
+      final rows = await txn.rawQuery(
+          'SELECT $_identityColumns FROM media_records WHERE media_id = ?',
+          [mediaId]);
+      if (rows.isNotEmpty &&
+          _isOtherUpload(_storedIdentity(rows.first), uploadId)) {
+        return false;
+      }
       await txn
           .delete('media_records', where: 'media_id = ?', whereArgs: [mediaId]);
       await txn
           .delete('album_covers', where: 'media_id = ?', whereArgs: [mediaId]);
+      return true;
     });
+    if (!dropped) return;
     try {
       _deleteFiles(mediaId);
     } catch (_) {}
@@ -605,22 +760,28 @@ class MediaSealedCache
   Future<void> _sweepDeleted(DateTime now) async {
     final cutoff = now.subtract(_deletedMarkLifetime).millisecondsSinceEpoch;
     try {
-      final rows =
-          await _db.query('deleted_media', columns: ['media_id', 'deleted_at']);
-      final expired = <String>[];
+      final rows = await _db.rawQuery(
+          'SELECT media_id, upload_id, deleted_at, EXISTS (SELECT 1 FROM '
+          'media_records WHERE media_id = deleted_uploads.media_id) AS reused '
+          'FROM deleted_uploads');
+      final expired = <Map<String, Object?>>[];
       for (final r in rows) {
-        final id = r['media_id'] as String;
-        try {
-          _deleteFiles(id);
-        } catch (_) {
-          continue;
+        // A later upload took the id and the files with it
+        if (r['reused'] == 0) {
+          try {
+            _deleteFiles(r['media_id'] as String);
+          } catch (_) {
+            continue;
+          }
         }
-        if ((r['deleted_at'] as int) < cutoff) expired.add(id);
+        if ((r['deleted_at'] as int) < cutoff) expired.add(r);
       }
       if (expired.isEmpty) return;
       final batch = _db.batch();
-      for (final id in expired) {
-        batch.delete('deleted_media', where: 'media_id = ?', whereArgs: [id]);
+      for (final r in expired) {
+        batch.delete('deleted_uploads',
+            where: 'media_id = ? AND upload_id = ?',
+            whereArgs: [r['media_id'], r['upload_id']]);
       }
       await batch.commit(noResult: true);
     } catch (_) {
@@ -633,6 +794,7 @@ class MediaSealedCache
 
   Future<void> clearAlbum(String albumId) async {
     _clears[albumId] = (_clears[albumId] ?? 0) + 1;
+    await Future.wait(_rebinds.toList());
     final rows = await _db.query('media_records',
         columns: ['media_id'], where: 'album_id = ?', whereArgs: [albumId]);
     for (final r in rows) {
@@ -643,9 +805,10 @@ class MediaSealedCache
   }
 
   Future<void> clearAll() async {
+    await Future.wait(_rebinds.toList());
     await _db.delete('media_records');
     await _db.delete('album_covers');
-    await _db.delete('deleted_media');
+    await _db.delete('deleted_uploads');
     // Clear both roots so durable thumbnails cannot survive deletion
     for (final dir in {_root.path, _durableRoot.path}) {
       final d = Directory(dir);

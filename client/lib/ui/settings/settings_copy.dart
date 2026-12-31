@@ -1,3 +1,5 @@
+import 'package:miuchio/domain/account/leave_choice.dart';
+
 // Strings for the pages the profile rows open
 class SettingsCopy {
   const SettingsCopy._();
@@ -5,21 +7,44 @@ class SettingsCopy {
   static const saveFailed = "Couldn't save that. Try again.";
 
   static const leavingTitle = 'When you leave';
-  static const leavingLead = 'Choose what happens to your photos when you '
+  static const leavingLead = 'Choose what happens to what you added when you '
       'leave an album or someone removes you.';
-  static const leaveStay = 'Your photos stay in the album';
+  static String leavingRow(LeaveChoice gone) => switch (gone) {
+        LeaveChoice(photos: true, interactions: true) => 'Delete all',
+        LeaveChoice(photos: true) => 'Delete photos',
+        LeaveChoice(interactions: true) => 'Delete comments',
+        _ => 'Keep all',
+      };
+  static const yourPhotos = 'Your photos';
   static const leaveStayBody = 'Everyone in the album can still see them. '
       'They still count toward your storage.';
-  static const leaveWith = 'Your photos leave with you';
-  static const leaveWithBody = 'Your photos disappear for everyone. Copies '
-      'people saved on their phones stay there.';
+  static const leaveWithBody = 'Your photos and everything on them disappear '
+      'for everyone. Copies people saved on their phones stay there.';
+  static const yourTalk = 'Your comments and hearts';
+  static const talkStayBody = 'They stay on every photo that remains, under '
+      '“Former member”.';
+  static const talkWithBody = 'They disappear for everyone, also from other '
+      'people’s photos.';
   static const eachTime = 'Can I choose each time?';
   static const eachTimeBody = 'You can change this choice for one album when '
       'you leave. If someone removes you, your default applies '
       'automatically.';
   static const deleteAccount = 'What if I delete my account?';
-  static const deleteAccountBody = 'Deleting your account deletes your photos '
-      'from albums you’re still in, whichever option you chose here.';
+  static const deleteAccountBody = 'You’re asked again then, for the albums '
+      'you’re still in. Both start at Delete for all, whatever you chose '
+      'here.';
+
+  static String staying(int n) => n == 1
+      ? '1 album stays without you'
+      : '$n albums stay without you';
+  static String going(int n) =>
+      n == 1 ? '1 album will be deleted' : '$n albums will be deleted';
+  static const deletionPhotosGo = 'Your photos and everything on them '
+      'disappear for everyone.';
+  static const deletionPhotosStay = 'Everyone in the album can still see them.';
+  static const keptForGood = 'Anything you keep will remain in the album. Your '
+      'comments and hearts will appear under “Former member”. You won’t be '
+      'able to remove them yourself after deleting your account.';
 
   static const storageTitle = 'Storage';
   static String inAlbum(String title) => 'in $title';

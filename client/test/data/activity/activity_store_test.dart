@@ -58,6 +58,34 @@ void main() {
     expect(rows.single.seen, isFalse);
   });
 
+  test('a row waits for its time, then moves to it for good', () async {
+    final early = at.subtract(const Duration(hours: 5));
+    await store.record([
+      photos('added:1', when: at.subtract(const Duration(hours: 1))),
+      MemberJoined(
+        id: 'joined:1',
+        albumId: 'album-1',
+        at: at,
+        memberToken: 'noor',
+        sealedAt: (of: 'noor', wire: Uint8List.fromList([1, 2, 3])),
+      ),
+    ]);
+
+    await store.settleTimes((e) async => null);
+    final waiting = (await store.read()).first.event;
+    expect(waiting.exact, isFalse);
+    expect(waiting.sealedAt!.of, 'noor');
+    expect(waiting.sealedAt!.wire, [1, 2, 3]);
+
+    await store.settleTimes((e) async => e.timed(early));
+    final rows = await store.read();
+    expect([for (final r in rows) r.event.id], ['added:1', 'joined:1']);
+    expect(rows.last.event.at, early);
+    expect(rows.last.event.exact, isTrue);
+
+    await store.settleTimes((e) async => fail('nothing waits'));
+  });
+
   test('preview records survive the seal', () async {
     final rec = MediaRecord(
       id: 'm1',
@@ -244,6 +272,36 @@ void main() {
 
     final security = await store.read(lane: ActivityLane.security);
     expect(security.single.event, isA<MemberJoined>());
+  });
+
+  test('only the day of a row is readable, and it still sorts by time',
+      () async {
+    final day = DateTime.utc(2026, 9, 20);
+    await store.record([
+      photos('early', when: day.add(const Duration(hours: 3, minutes: 7))),
+      photos('late', when: day.add(const Duration(hours: 22, minutes: 41))),
+    ]);
+    expect((await store.read()).map((r) => r.event.id), ['late', 'early']);
+    await store.close();
+
+    Future<Set<Object?>> stored() async {
+      final raw = await databaseFactory.openDatabase('${dir.path}/activity.db');
+      final rows = await raw.query('activity', columns: ['at']);
+      await raw.close();
+      return {for (final r in rows) r['at']};
+    }
+
+    expect(await stored(), {day.millisecondsSinceEpoch});
+
+    // Rows an earlier version wrote with the full time
+    final raw = await databaseFactory.openDatabase('${dir.path}/activity.db');
+    await raw.rawUpdate('UPDATE activity SET at = at + 12345678');
+    await raw.setVersion(3);
+    await raw.close();
+    store = await ActivityStore.open(cacheRootKey: key, dir: dir);
+    await store.close();
+    expect(await stored(), {day.millisecondsSinceEpoch});
+    store = await ActivityStore.open(cacheRootKey: key, dir: dir);
   });
 
   test('newest rows come back first', () async {

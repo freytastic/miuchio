@@ -23,9 +23,11 @@ type stubService struct {
 	uid     uuid.UUID
 	err     error
 	joinErr error
+	in      DeliverExistingUserInput
 }
 
-func (s *stubService) DeliverExistingUser(_ context.Context, _ uuid.UUID, _ []byte, _ string, _ DeliverExistingUserInput) ([]byte, uuid.UUID, error) {
+func (s *stubService) DeliverExistingUser(_ context.Context, _ uuid.UUID, _ []byte, _ string, in DeliverExistingUserInput) ([]byte, uuid.UUID, error) {
+	s.in = in
 	return s.token, s.uid, s.err
 }
 
@@ -81,6 +83,7 @@ func deliverBody(miuchioID string, nEpochs int) []byte {
 		"ek_pub":            base64.StdEncoding.EncodeToString(make([]byte, 32)),
 		"opk_idx_used":      3,
 		"envelopes":         envs,
+		"time_ct":           "AQID",
 		"note": authority.NotesJSON([]authority.SignedNote{{
 			Note: authority.Note{MemberToken: make([]byte, 32), Generation: 1, IKPub: make([]byte, 32), LKPub: make([]byte, 32)},
 			Sig:  make([]byte, 64),
@@ -112,6 +115,9 @@ func TestHandler_DeliverExistingUser_HappyPathAndFanout(t *testing.T) {
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
+	}
+	if !bytes.Equal(svc.in.TimeCT, []byte{1, 2, 3}) {
+		t.Fatalf("time_ct = %x, want what was sent", svc.in.TimeCT)
 	}
 	if body.MemberToken != base64.StdEncoding.EncodeToString(token) {
 		t.Fatalf("member_token = %q, want b64 of returned token", body.MemberToken)

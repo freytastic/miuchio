@@ -314,6 +314,8 @@ abstract class Warm {
   static TextStyle get firstPhotoTitle => _t(24, 610, letterSpacing: -0.95);
   static TextStyle get firstPhotoNote =>
       _t(14, 400, letterSpacing: -0.25, height: 1.45, color: axMuted);
+  static TextStyle get firstPhotoLimit =>
+      _t(12.5, 400, letterSpacing: -0.15, height: 1.4, color: axMuted);
   static TextStyle get firstPhotoButton =>
       _t(15, 600, letterSpacing: 0.03, color: ctaInk);
   static TextStyle get firstPhotoInvite =>
@@ -536,6 +538,8 @@ abstract class Warm {
   static const Color glassFill = Color(0x21FFFFFF);
   static const Color glassHairline = Color(0x24FFFFFF);
   static const Color glassHairlineStrong = Color(0x38FFFFFF);
+  // A heart that is on, over a photo or dark glass
+  static const Color heart = Color(0xFFFF3B40);
   // Raised warning color for the dark glass scrim
   static const Color warnGlass = Color(0xFFFFB4A6);
   // Quieter warning for a destructive action among calm ones
@@ -550,6 +554,50 @@ abstract class Warm {
   static const double shieldBlur = 40;
   // Dark, so it hands over to the black card Android shows in recents
   static const Color shieldScrim = Color(0xD91A1512);
+
+  // Hearts and photo notes on the dark glass
+  static const Color talkInk = Color(0xEBFFFFFF);
+  static TextStyle get talkBase =>
+      _t(14, 400, letterSpacing: 0, color: glassInk);
+  static TextStyle get talkBar => _t(14, 540, letterSpacing: 0, color: talkInk);
+  static TextStyle get talkBarCount => _t(14, 400,
+      letterSpacing: 0,
+      color: const Color(0xC7FFFFFF),
+      features: const [FontFeature.tabularFigures()]);
+  static TextStyle get talkTitle =>
+      _t(21, 590, letterSpacing: -0.6, color: glassInk);
+  static TextStyle get talkTitleCount =>
+      _t(14, 590, letterSpacing: -0.6, color: const Color(0xB3FFFFFF));
+  static TextStyle get talkHeartsTitle =>
+      _t(21, 600, letterSpacing: -0.6, color: glassInk);
+  static TextStyle get talkHeartsCount =>
+      _t(14, 500, letterSpacing: -0.6, color: glassInkSoft);
+  static TextStyle get talkWho =>
+      _t(13.5, 580, letterSpacing: 0, color: glassInk);
+  static TextStyle get talkWhoRest =>
+      _t(13.5, 450, letterSpacing: 0, color: const Color(0xADFFFFFF));
+  static TextStyle get talkName =>
+      _t(13, 620, letterSpacing: 0, color: glassInk);
+  static TextStyle get talkTime =>
+      _t(12, 400, letterSpacing: 0, color: glassInkSoft);
+  static TextStyle get talkText => _t(14.5, 400,
+      letterSpacing: -0.15, height: 1.42, color: const Color(0xE6FFFFFF));
+  static TextStyle get talkDelete =>
+      _t(12.5, 560, letterSpacing: 0, color: warnGlassSoft);
+  static TextStyle get talkField =>
+      _t(15, 400, letterSpacing: 0, height: 20 / 15, color: glassInk);
+  static TextStyle get talkEmpty =>
+      _t(14, 400, letterSpacing: 0, color: glassInkSoft);
+  static TextStyle get talkNotice =>
+      _t(12.5, 400, letterSpacing: 0, height: 1.4, color: glassInkSoft);
+  static TextStyle get talkPerson =>
+      _t(15, 560, letterSpacing: 0, color: glassInk);
+  static TextStyle get talkAction =>
+      _t(13, 560, letterSpacing: 0, color: const Color(0x80FFFFFF));
+  static TextStyle get trayLabel => _t(12, 500,
+      letterSpacing: 0,
+      color: const Color(0xE0FFFFFF),
+      features: const [FontFeature.tabularFigures()]);
 
   // Luminance preserving saturation matrix
   static List<double> saturation(double s) {

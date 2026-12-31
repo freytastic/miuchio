@@ -323,16 +323,16 @@ func (r *Repo) DeliverMember(ctx context.Context, in DeliverMemberInput) ([]byte
 		// The old encrypted name was sealed under an epoch the returning member
 		// no longer holds
 		if _, err := tx.Exec(ctx,
-			`UPDATE album_members SET revoked_at = NULL, role = 'member', name_ct = NULL, joins = joins + 1
+			`UPDATE album_members SET revoked_at = NULL, role = 'member', name_ct = NULL, time_ct = $3, joins = joins + 1
 			 WHERE album_id = $1 AND member_token = $2`,
-			in.AlbumID, token,
+			in.AlbumID, token, in.TimeCT,
 		); err != nil {
 			return nil, err
 		}
 	} else {
 		if _, err := tx.Exec(ctx,
-			`INSERT INTO album_members (album_id, member_token, role) VALUES ($1, $2, 'member')`,
-			in.AlbumID, token,
+			`INSERT INTO album_members (album_id, member_token, role, time_ct) VALUES ($1, $2, 'member', $3)`,
+			in.AlbumID, token, in.TimeCT,
 		); err != nil {
 			return nil, err
 		}

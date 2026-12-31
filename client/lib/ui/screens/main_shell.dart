@@ -38,12 +38,13 @@ class MainShell extends StatelessWidget {
   }
 
   Future<void> _openAlbum(BuildContext context, AlbumModel album,
-      {bool add = false}) async {
+      {bool add = false, PhotoLink? photo}) async {
     final appState = context.read<AppState>();
     if (!await passAlbumGate(context, album) || !context.mounted) return;
     await Navigator.of(context)
         .push(MaterialPageRoute<void>(
-            builder: (_) => AlbumDetailScreen(album: album, addOnOpen: add)));
+            builder: (_) => AlbumDetailScreen(
+                album: album, addOnOpen: add, openPhoto: photo)));
     // Refresh without delaying shelf development
     unawaited(appState.refreshSummaryOnReturn());
   }
@@ -51,12 +52,14 @@ class MainShell extends StatelessWidget {
   // Activity rows reuse the shelf's album navigation
   Future<void> _openActivity(BuildContext context) async {
     final appState = context.read<AppState>();
-    final albumId = await Navigator.of(context)
-        .push(MaterialPageRoute<String>(
+    final chosen = await Navigator.of(context)
+        .push(MaterialPageRoute<Object>(
             builder: (_) => const NotificationsScreen()));
-    if (albumId == null || !context.mounted) return;
+    if (chosen == null || !context.mounted) return;
+    final photo = chosen is PhotoLink ? chosen : null;
+    final albumId = photo?.albumId ?? chosen;
     final album = appState.albums.where((a) => a.id == albumId).firstOrNull;
-    if (album != null) await _openAlbum(context, album);
+    if (album != null) await _openAlbum(context, album, photo: photo);
   }
 
   @override

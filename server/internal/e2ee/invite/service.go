@@ -10,6 +10,7 @@ import (
 	"github.com/freytastic/miuchio/internal/apierr"
 	"github.com/freytastic/miuchio/internal/e2ee/authority"
 	"github.com/freytastic/miuchio/internal/handle"
+	"github.com/freytastic/miuchio/internal/model"
 	"github.com/freytastic/miuchio/internal/repository"
 	"github.com/google/uuid"
 )
@@ -59,6 +60,8 @@ type DeliverExistingUserInput struct {
 	Note authority.SignedNote
 	// Reissued for current members the admin's term has no note for yet
 	ExtraNotes []authority.SignedNote
+	// When they were added, sealed. Nil from an older app
+	TimeCT []byte
 }
 
 // DeliverMemberInput is the single tx write shape handed to the repo
@@ -71,6 +74,7 @@ type DeliverMemberInput struct {
 	Envelopes   []Envelope // ascending and contiguous from epoch 0
 	Note        authority.SignedNote
 	ExtraNotes  []authority.SignedNote
+	TimeCT      []byte
 }
 
 // Validates and delivers every historical MK wrap to the target membership
@@ -83,6 +87,10 @@ func (s *Service) DeliverExistingUser(ctx context.Context, albumID uuid.UUID, ca
 	}
 	if in.OPKIdxUsed != nil && *in.OPKIdxUsed < 0 {
 		return nil, uuid.Nil, apierr.Validation("opk_idx_used must be >= 0 when present")
+	}
+
+	if in.TimeCT != nil && len(in.TimeCT) != model.TimeCTLen {
+		return nil, uuid.Nil, apierr.Validation("time_ct must be 41 bytes")
 	}
 
 	norm, err := handle.Normalize(in.TargetMiuchioID)
@@ -142,6 +150,7 @@ func (s *Service) DeliverExistingUser(ctx context.Context, albumID uuid.UUID, ca
 		Envelopes:   sorted,
 		Note:        in.Note,
 		ExtraNotes:  in.ExtraNotes,
+		TimeCT:      in.TimeCT,
 	})
 	var mismatch *TokenMismatchError
 	if errors.As(err, &mismatch) {

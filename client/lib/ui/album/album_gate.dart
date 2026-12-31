@@ -44,7 +44,7 @@ Future<bool> passAlbumGate(BuildContext context, AlbumModel album,
     if (albumId == null || self == null) return;
     try {
       await removal.leave(albumId, base64.decode(base64.normalize(self)),
-          deleteMedia: state.deleteMediaOnLeave);
+          state.leaveChoice);
     } on MemberRemovalException {
       return say(SafetyCopy.gateLeaveFailed);
     } catch (_) {

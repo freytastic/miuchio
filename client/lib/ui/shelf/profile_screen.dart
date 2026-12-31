@@ -29,6 +29,7 @@ import 'package:miuchio/ui/album/album_panels.dart';
 import 'package:miuchio/ui/album/safety_copy.dart';
 import 'package:miuchio/ui/backup/backup_copy.dart';
 import 'package:miuchio/ui/backup/backup_page.dart';
+import 'package:miuchio/ui/settings/settings_copy.dart';
 import 'package:miuchio/ui/settings/blocked_page.dart';
 import 'package:miuchio/ui/settings/delete_account_screen.dart';
 import 'package:miuchio/ui/settings/debug_log_copy.dart';
@@ -307,9 +308,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         SettingsRow(
                           lead: SettingsRow.icon(Icons.logout_rounded),
                           title: 'When you leave',
-                          value: state.deleteMediaOnLeave
-                              ? 'Delete photos'
-                              : 'Keep photos',
+                          value: SettingsCopy.leavingRow(state.leaveChoice),
                           onTap: () => _open(const LeavingPage()),
                         ),
                         StreamBuilder<BackupStatus>(

@@ -5,14 +5,15 @@ import 'package:miuchio/data/api/user_api.dart';
 import 'package:miuchio/data/storage/media_cache_manager.dart';
 import 'package:miuchio/data/storage/media_catalog.dart';
 import 'package:miuchio/data/storage/safety_store.dart';
+import 'package:miuchio/domain/account/leave_choice.dart';
 import 'package:miuchio/e2ee/media_record.dart';
 import 'package:miuchio/ui/album/album_copy.dart';
-import 'package:miuchio/ui/album/album_panels.dart';
 import 'package:miuchio/ui/providers/app_state.dart';
 import 'package:miuchio/ui/theme/warm_tokens.dart';
 import 'package:miuchio/ui/widgets/encrypted_thumbnail.dart';
 import 'package:provider/provider.dart';
 
+import 'keep_or_delete.dart';
 import 'prefs_page.dart';
 import 'settings_copy.dart';
 
@@ -90,16 +91,18 @@ class _LeavingPageState extends State<LeavingPage> {
     return EncryptedThumbnail(record: records[i], cache: cache);
   }
 
-  Future<void> _set(bool delete) async {
+  Future<void> _set({bool? photos, bool? interactions}) async {
     if (_saving) return;
     final state = context.read<AppState>();
     final messenger = ScaffoldMessenger.of(context);
-    final was = state.deleteMediaOnLeave;
+    final was = state.leaveChoice;
     setState(() => _saving = true);
-    state.setDeleteMediaOnLeave(delete);
-    final saved = await UserService().setDeleteMediaOnLeave(delete);
+    state.setLeaveChoice(
+        was.copyWith(photos: photos, interactions: interactions));
+    final saved = await UserService()
+        .setLeaveChoice(photos: photos, interactions: interactions);
     if (!saved) {
-      state.setDeleteMediaOnLeave(was);
+      state.setLeaveChoice(was);
       messenger.showSnackBar(const SnackBar(
         content: Text(SettingsCopy.saveFailed),
         behavior: SnackBarBehavior.floating,
@@ -110,13 +113,14 @@ class _LeavingPageState extends State<LeavingPage> {
 
   @override
   Widget build(BuildContext context) {
-    final delete = context.select<AppState, bool>((s) => s.deleteMediaOnLeave);
+    final choice =
+        context.select<AppState, LeaveChoice>((s) => s.leaveChoice);
     return PrefsPage(
       title: SettingsCopy.leavingTitle,
       children: [
         const PrefsLead(SettingsCopy.leavingLead),
         _LeaveExample(
-          remove: delete,
+          remove: choice.photos,
           photos: [
             _thumb(_others, 0),
             _thumb(_others, 1),
@@ -125,24 +129,23 @@ class _LeavingPageState extends State<LeavingPage> {
             _thumb(_yours, 1),
           ],
         ),
-        KeepDeleteSegment(delete: delete, onChanged: _set, roomy: true),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(5, 22, 5, 0),
-          child: Column(children: [
-            Text(delete ? SettingsCopy.leaveWith : SettingsCopy.leaveStay,
-                textAlign: TextAlign.center, style: Warm.prefsH2),
-            const SizedBox(height: 7),
-            // Three lines held so the help below never jumps
-            ConstrainedBox(
-              constraints: BoxConstraints(minHeight: 14 * 1.48 * 3),
-              child: Text(
-                  delete
-                      ? SettingsCopy.leaveWithBody
-                      : SettingsCopy.leaveStayBody,
-                  textAlign: TextAlign.center,
-                  style: Warm.prefsLead.copyWith(fontSize: 14)),
-            ),
-          ]),
+        KeepOrDelete(
+          title: SettingsCopy.yourPhotos,
+          delete: choice.photos,
+          outcome: choice.photos
+              ? SettingsCopy.leaveWithBody
+              : SettingsCopy.leaveStayBody,
+          onChanged: (v) => _set(photos: v),
+        ),
+        const SizedBox(height: 26),
+        KeepOrDelete(
+          key: const Key('leaving-talk'),
+          title: SettingsCopy.yourTalk,
+          delete: choice.interactions,
+          outcome: choice.interactions
+              ? SettingsCopy.talkWithBody
+              : SettingsCopy.talkStayBody,
+          onChanged: (v) => _set(interactions: v),
         ),
         const Padding(
           padding: EdgeInsets.only(top: 30),

@@ -30,6 +30,10 @@ class AlbumModel {
   final bool rotationRequired;
   // Null while the newest photo leads
   final CoverRef? cover;
+  // Null while the server does not offer comments and hearts
+  final int? interactionGeneration;
+  // The newest photo when the roster was read, live events move only the count
+  final int rosterGeneration;
 
   AlbumModel({
     required this.id,
@@ -50,7 +54,21 @@ class AlbumModel {
     this.hasSummary = false,
     this.rotationRequired = false,
     this.cover,
+    this.interactionGeneration,
+    this.rosterGeneration = 0,
   });
+
+  // Only a complete roster read after they acted can show that someone left
+  bool hasLeft(String memberToken, {int? photo, int? interaction}) {
+    final roster = interactionGeneration ?? 0;
+    final known = photo != null && photo <= rosterGeneration ||
+        interaction != null && interaction <= roster;
+    return known &&
+        hasSummary &&
+        activeMemberCount > 0 &&
+        memberPreviews.length >= activeMemberCount &&
+        !memberPreviews.any((m) => m.memberToken == memberToken);
+  }
 
   AlbumModel copyWith({
     String? nameCt,
@@ -80,6 +98,8 @@ class AlbumModel {
         hasSummary: hasSummary ?? this.hasSummary,
         rotationRequired: rotationRequired ?? this.rotationRequired,
         cover: cover,
+        interactionGeneration: interactionGeneration,
+        rosterGeneration: rosterGeneration,
       );
 
   factory AlbumModel.fromJson(Map<String, dynamic> json) {
@@ -112,6 +132,11 @@ class AlbumModel {
           : null,
       rotationRequired: json['rotation_required'] as bool? ?? false,
       cover: CoverRef.tryFromJson(json['cover']),
+      interactionGeneration: (json['interaction_generation'] as num?)?.toInt(),
+      rosterGeneration:
+          ((json['roster_generation'] ?? json['media_generation']) as num?)
+                  ?.toInt() ??
+              0,
     );
   }
 
@@ -132,6 +157,9 @@ class AlbumModel {
         'member_previews': [for (final m in memberPreviews) m.toJson()],
         'rotation_required': rotationRequired,
         if (cover != null) 'cover': cover!.toJson(),
+        if (interactionGeneration != null)
+          'interaction_generation': interactionGeneration,
+        'roster_generation': rosterGeneration,
       };
 
   // Drop malformed summary rows without failing the album list

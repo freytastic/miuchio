@@ -1,0 +1,2 @@
+ALTER TABLE album_members DROP COLUMN IF EXISTS time_ct;
+ALTER TABLE media DROP COLUMN IF EXISTS time_ct;

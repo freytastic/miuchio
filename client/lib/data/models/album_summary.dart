@@ -69,13 +69,17 @@ class MemberPreview {
   final String memberToken;
   final String? nameCt;
   final AvatarRef? avatar;
+  // When they were added, sealed by the owner. Null from an older app
+  final String? timeCt;
 
-  const MemberPreview({required this.memberToken, this.nameCt, this.avatar});
+  const MemberPreview(
+      {required this.memberToken, this.nameCt, this.avatar, this.timeCt});
 
   Map<String, dynamic> toJson() => {
         'member_token': memberToken,
         if (nameCt != null) 'name_ct': nameCt,
         if (avatar != null) 'avatar': avatar!.toJson(),
+        if (timeCt != null) 'time_ct': timeCt,
       };
 
   static MemberPreview? tryFromJson(Map<String, dynamic> json) {
@@ -85,6 +89,7 @@ class MemberPreview {
       memberToken: token,
       nameCt: json['name_ct'] as String?,
       avatar: AvatarRef.tryFromJson(json['avatar']),
+      timeCt: json['time_ct'] as String?,
     );
   }
 }

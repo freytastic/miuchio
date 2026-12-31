@@ -76,11 +76,13 @@ void main() {
       ],
       note: _note(9),
       extraNotes: [_note(4)],
+      timeCt: Uint8List.fromList([1, 2, 3]),
     );
 
     expect(fake.path, '/albums/alb-1/invites/existing-user');
     expect(fake.body!['target_miuchio_id'], 'K7F29QXM');
     expect(fake.body!['opk_idx_used'], 3);
+    expect(fake.body!['time_ct'], 'AQID');
     final envs = fake.body!['envelopes'] as List;
     expect(envs.length, 2);
     final e0 = envs[0] as Map<String, dynamic>;

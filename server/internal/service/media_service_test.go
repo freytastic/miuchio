@@ -276,7 +276,7 @@ func TestDeleteMedia_TellsMembersToDropIt(t *testing.T) {
 		t.Fatalf("emits = %+v, want one media_deleted", got)
 	}
 	payload := got[0].payload.(map[string]any)
-	if ids := payload["media_ids"].([]string); len(ids) != 1 || ids[0] != mediaID.String() {
+	if ids := payload["media_ids"].([]uuid.UUID); len(ids) != 1 || ids[0] != mediaID {
 		t.Errorf("media_ids = %v, want [%s]", ids, mediaID)
 	}
 }
@@ -584,6 +584,7 @@ func TestRequestUploadURL_RejectsBadInputs(t *testing.T) {
 		{"bad wrap_tag_ct len", func(in *RequestUploadInput) { in.WrapTagCT = bytes.Repeat([]byte{1}, 47) }, "wrap_tag_ct"},
 		{"negative epoch", func(in *RequestUploadInput) { in.EpochTag = -1 }, "epoch_tag"},
 		{"weird mime", func(in *RequestUploadInput) { in.MimeType = "text/plain" }, "mime_type"},
+		{"short time_ct", func(in *RequestUploadInput) { in.TimeCT = make([]byte, 40) }, "time_ct"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -67,7 +67,8 @@ class _EncryptedThumbnailState extends State<EncryptedThumbnail>
   @override
   void didUpdateWidget(covariant EncryptedThumbnail old) {
     super.didUpdateWidget(old);
-    if (old.record.id != widget.record.id || old.traceId != widget.traceId) {
+    if (!old.record.sameContent(widget.record) ||
+        old.traceId != widget.traceId) {
       stopWaitingForKey();
       _toFrameSpan?.fail('record_changed_before_frame');
       _toFrameSpan = null;
@@ -84,7 +85,7 @@ class _EncryptedThumbnailState extends State<EncryptedThumbnail>
   }
 
   Future<void> _decrypt() async {
-    final requestedId = widget.record.id;
+    final requested = widget.record;
     final keyGen = widget.cache.keyGeneration(widget.record.albumId);
     _toFrameSpan = Trace.start('media.thumbnailToFrame',
         traceId: _resolvedTraceId,
@@ -100,7 +101,7 @@ class _EncryptedThumbnailState extends State<EncryptedThumbnail>
       try {
         preview = await DecryptedImagePreview.inspect(pt);
       } catch (_) {}
-      if (!mounted || widget.record.id != requestedId) return;
+      if (!mounted || !widget.record.sameContent(requested)) return;
       setState(() {
         _bytes = pt;
         _error = null;
@@ -112,7 +113,7 @@ class _EncryptedThumbnailState extends State<EncryptedThumbnail>
       }
     } on FileDecryptError catch (e) {
       // A tile rebound to another record owns _toFrameSpan now
-      if (widget.record.id != requestedId) return;
+      if (!widget.record.sameContent(requested)) return;
       _toFrameSpan?.fail(e.reason);
       _toFrameSpan = null;
       if (!mounted) return;
@@ -129,7 +130,7 @@ class _EncryptedThumbnailState extends State<EncryptedThumbnail>
         _loading = false;
       });
     } catch (_) {
-      if (widget.record.id != requestedId) return;
+      if (!widget.record.sameContent(requested)) return;
       _toFrameSpan?.fail('unexpected');
       _toFrameSpan = null;
       if (!mounted) return;

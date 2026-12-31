@@ -37,6 +37,8 @@ abstract class InviteApi {
     required List<DeliverEnvelope> envelopes,
     required SignedNote note,
     List<SignedNote> extraNotes,
+    // When they were added, sealed for the token in the note
+    Uint8List? timeCt,
   });
 
   // Signed receipt that the caller installed 'epoch'
@@ -67,6 +69,7 @@ class HttpInviteApi implements InviteApi {
     required List<DeliverEnvelope> envelopes,
     required SignedNote note,
     List<SignedNote> extraNotes = const [],
+    Uint8List? timeCt,
   }) async {
     final body = await _client
         .postJsonForResult('/albums/$albumId/invites/existing-user', {
@@ -84,6 +87,7 @@ class HttpInviteApi implements InviteApi {
       ],
       'note': note.toJson(),
       'extra_notes': [for (final n in extraNotes) n.toJson()],
+      if (timeCt != null) 'time_ct': base64Encode(timeCt),
     });
     return base64Decode(body['member_token'] as String);
   }

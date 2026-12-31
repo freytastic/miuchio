@@ -22,8 +22,9 @@ var (
 )
 
 type MediaRepository struct {
-	DB    *pgxpool.Pool
-	quota StorageQuota
+	DB           *pgxpool.Pool
+	quota        StorageQuota
+	interactions *InteractionVault
 }
 
 type PendingCleanupBatch struct {
@@ -34,6 +35,8 @@ type PendingCleanupBatch struct {
 func NewMediaRepository(db *pgxpool.Pool, quota StorageQuota) *MediaRepository {
 	return &MediaRepository{DB: db, quota: quota}
 }
+
+func (r *MediaRepository) SetInteractions(v *InteractionVault) { r.interactions = v }
 
 // Rechecks epoch and rotation debt under the lock shared with revoke and rotation
 func (r *MediaRepository) ReserveUploadRow(ctx context.Context, m *model.Media, epochTag int) error {
@@ -147,13 +150,13 @@ func (r *MediaRepository) ReserveUploadRow(ctx context.Context, m *model.Media, 
 			id, album_id, uploader_token, storage_key, thumb_key, wrap_nonce,
 			wrap_tag_ct, epoch_tag, blob_size, blob_sha256, media_type, mime_type,
 			thumb_wrap_nonce, thumb_wrap_tag_ct, thumb_size, thumb_sha256,
-			reservation_id
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+			reservation_id, time_ct
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
 		RETURNING created_at`,
 		m.ID, m.AlbumID, m.UploaderToken, m.StorageKey, m.ThumbKey, m.WrapNonce,
 		m.WrapTagCT, m.EpochTag, m.BlobSize, m.BlobSHA256, m.MediaType, m.MimeType,
 		m.ThumbWrapNonce, m.ThumbWrapTagCT, m.ThumbSize, m.ThumbSHA256,
-		m.ReservationID,
+		m.ReservationID, m.TimeCT,
 	).Scan(&m.CreatedAt); err != nil {
 		return err
 	}
@@ -427,7 +430,7 @@ func (r *MediaRepository) GetByID(ctx context.Context, mediaID, albumID uuid.UUI
 		SELECT id, album_id, uploader_token, storage_key, thumb_key, wrap_nonce,
 			wrap_tag_ct, epoch_tag, blob_size, blob_sha256, media_type, mime_type,
 			confirmed, created_at, thumb_wrap_nonce, thumb_wrap_tag_ct, thumb_size,
-			thumb_sha256, album_seq, reservation_id
+			thumb_sha256, album_seq, reservation_id, time_ct
 		FROM media WHERE id = $1 AND album_id = $2`,
 		mediaID, albumID,
 	).Scan(
@@ -435,7 +438,7 @@ func (r *MediaRepository) GetByID(ctx context.Context, mediaID, albumID uuid.UUI
 		&m.WrapNonce, &m.WrapTagCT, &m.EpochTag, &m.BlobSize, &m.BlobSHA256,
 		&m.MediaType, &m.MimeType, &m.Confirmed, &m.CreatedAt,
 		&m.ThumbWrapNonce, &m.ThumbWrapTagCT, &m.ThumbSize, &m.ThumbSHA256,
-		&m.AlbumSeq, &m.ReservationID,
+		&m.AlbumSeq, &m.ReservationID, &m.TimeCT,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrMediaNotFound
@@ -450,7 +453,7 @@ func (r *MediaRepository) ListConfirmed(ctx context.Context, albumID uuid.UUID) 
 		SELECT id, album_id, uploader_token, storage_key, thumb_key, wrap_nonce,
 			wrap_tag_ct, epoch_tag, blob_size, blob_sha256, media_type, mime_type,
 			confirmed, created_at, thumb_wrap_nonce, thumb_wrap_tag_ct, thumb_size,
-			thumb_sha256, album_seq, reservation_id
+			thumb_sha256, album_seq, reservation_id, time_ct
 		FROM media WHERE album_id = $1 AND confirmed = TRUE
 		ORDER BY album_seq DESC NULLS LAST, created_at DESC, id DESC`,
 		albumID,
@@ -467,7 +470,7 @@ func (r *MediaRepository) ListConfirmed(ctx context.Context, albumID uuid.UUID) 
 			&m.WrapNonce, &m.WrapTagCT, &m.EpochTag, &m.BlobSize, &m.BlobSHA256,
 			&m.MediaType, &m.MimeType, &m.Confirmed, &m.CreatedAt,
 			&m.ThumbWrapNonce, &m.ThumbWrapTagCT, &m.ThumbSize, &m.ThumbSHA256,
-			&m.AlbumSeq, &m.ReservationID,
+			&m.AlbumSeq, &m.ReservationID, &m.TimeCT,
 		); err != nil {
 			return nil, err
 		}

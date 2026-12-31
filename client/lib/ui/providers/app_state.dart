@@ -7,7 +7,9 @@ import 'package:miuchio/data/models/album_model.dart';
 import 'package:miuchio/data/models/album_summary.dart';
 import 'package:miuchio/data/models/avatar_ref.dart';
 import 'package:miuchio/data/storage/storage_service.dart';
+import 'package:miuchio/data/upload_marks.dart';
 import 'package:miuchio/diagnostics/trace.dart';
+import 'package:miuchio/domain/account/leave_choice.dart';
 import 'package:miuchio/e2ee/epoch_processor.dart';
 import 'package:miuchio/e2ee/rotation_recovery.dart';
 
@@ -87,7 +89,7 @@ class AppState extends ChangeNotifier {
     _userId = null;
     _email = null;
     _miuchioId = null;
-    _deleteMediaOnLeave = false;
+    _leaveChoice = const LeaveChoice();
     _profileName = 'User';
     notifyListeners();
   }
@@ -453,27 +455,32 @@ class AppState extends ChangeNotifier {
 
   // Pending deletes return if the server refuses. Confirmed ones stay hidden
   // for the session so a listing that raced the delete cannot show them
-  final Map<String, Set<String>> _pendingDeletes = {};
-  final Map<String, Set<String>> _confirmedDeletes = {};
+  final Map<String, UploadMarks> _pendingDeletes = {};
+  final Map<String, UploadMarks> _confirmedDeletes = {};
   int _hiddenMediaVersion = 0;
   int get hiddenMediaVersion => _hiddenMediaVersion;
-  bool hidesMedia(String albumId, String mediaId) =>
-      (_pendingDeletes[albumId]?.contains(mediaId) ?? false) ||
-      (_confirmedDeletes[albumId]?.contains(mediaId) ?? false);
+  bool hidesMedia(String albumId, String mediaId, [String? uploadId]) =>
+      (_pendingDeletes[albumId]?.covers(mediaId, uploadId) ?? false) ||
+      (_confirmedDeletes[albumId]?.covers(mediaId, uploadId) ?? false);
 
-  void hideMedia(String albumId, String mediaId) {
-    if ((_pendingDeletes[albumId] ??= {}).add(mediaId)) _hiddenChanged();
+  void hideMedia(String albumId, String mediaId, [String? uploadId]) {
+    if ((_pendingDeletes[albumId] ??= UploadMarks()).add(mediaId, uploadId)) {
+      _hiddenChanged();
+    }
   }
 
   // A refused delete shows the photo again where the album order puts it
-  void unhideMedia(String albumId, String mediaId) {
-    if (_pendingDeletes[albumId]?.remove(mediaId) ?? false) _hiddenChanged();
+  void unhideMedia(String albumId, String mediaId, [String? uploadId]) {
+    if (_pendingDeletes[albumId]?.remove(mediaId, uploadId) ?? false) {
+      _hiddenChanged();
+    }
   }
 
   // False when this phone already knew
-  bool confirmMediaDeleted(String albumId, String mediaId) {
-    _pendingDeletes[albumId]?.remove(mediaId);
-    final added = (_confirmedDeletes[albumId] ??= {}).add(mediaId);
+  bool confirmMediaDeleted(String albumId, String mediaId, [String? uploadId]) {
+    _pendingDeletes[albumId]?.remove(mediaId, uploadId);
+    final added =
+        (_confirmedDeletes[albumId] ??= UploadMarks()).add(mediaId, uploadId);
     if (added) _hiddenChanged();
     return added;
   }
@@ -486,6 +493,10 @@ class AppState extends ChangeNotifier {
   // Kept outside album listings because epoch 0 may arrive before a refresh
   final Map<String, String> _selfTokens = {};
   String? selfMemberToken(String albumId) => _selfTokens[albumId];
+
+  // Which of our stays in the album this is, the server refuses a stale one
+  int membershipOf(String albumId) =>
+      _albums.where((a) => a.id == albumId).firstOrNull?.joins ?? 1;
 
   // What the latest listing shows for a member, so every face agrees
   AvatarRef? avatarOf(String albumId, String memberToken) {
@@ -614,21 +625,24 @@ class AppState extends ChangeNotifier {
   String? _userId;
   String? _email;
   String? _miuchioId;
-  bool _deleteMediaOnLeave = false;
+  LeaveChoice _leaveChoice = const LeaveChoice();
   String _profileName = 'User';
 
   String? get userId => _userId;
   String? get email => _email;
 
   String? get miuchioId => _miuchioId;
-  bool get deleteMediaOnLeave => _deleteMediaOnLeave;
+  LeaveChoice get leaveChoice => _leaveChoice;
   String get profileName => _profileName;
 
   void setUserData(Map<String, dynamic> data) {
     // The server response intentionally omits email, name and avatar plaintext
     _userId = data['id'];
     _miuchioId = data['miuchio_id'] as String?;
-    _deleteMediaOnLeave = data['delete_media_on_leave'] == true;
+    _leaveChoice = LeaveChoice(
+      photos: data['delete_media_on_leave'] == true,
+      interactions: data['delete_interactions_on_leave'] == true,
+    );
 
     notifyListeners();
     final id = _userId;
@@ -647,8 +661,8 @@ class AppState extends ChangeNotifier {
   void attachUserKnown(void Function(String userId) hook) =>
       _onUserKnown = hook;
 
-  void setDeleteMediaOnLeave(bool on) {
-    _deleteMediaOnLeave = on;
+  void setLeaveChoice(LeaveChoice choice) {
+    _leaveChoice = choice;
     notifyListeners();
   }
 

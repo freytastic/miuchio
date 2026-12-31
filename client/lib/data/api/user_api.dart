@@ -31,10 +31,13 @@ class UserService {
     }
   }
 
-  Future<bool> setDeleteMediaOnLeave(bool on) async {
+  // Sends only what changed, the other half may not have loaded yet
+  Future<bool> setLeaveChoice({bool? photos, bool? interactions}) async {
     try {
-      final response = await _client.put('/users/me/preferences',
-          body: {'delete_media_on_leave': on});
+      final response = await _client.put('/users/me/preferences', body: {
+        if (photos != null) 'delete_media_on_leave': photos,
+        if (interactions != null) 'delete_interactions_on_leave': interactions,
+      });
       return response.statusCode == 204;
     } catch (_) {
       return false;

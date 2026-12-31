@@ -35,9 +35,11 @@ type AlbumSummary struct {
 	ActiveMemberCount int
 	LatestActivityAt  *time.Time
 	MediaGeneration   int64
-	RotationRequired  bool
-	PreviewMedia      []PreviewMedia
-	MemberPreviews    []MemberPreview
+	// Nil until the server is set up for comments and hearts
+	InteractionGeneration *int64
+	RotationRequired      bool
+	PreviewMedia          []PreviewMedia
+	MemberPreviews        []MemberPreview
 	// Only the owner sees requests
 	RemovalRequests []RemovalRequest
 	// Your photos the owner removed
@@ -51,6 +53,9 @@ type RemovalRequest struct {
 	RequesterToken []byte
 	CreatedAt      time.Time
 }
+
+// The exact size of a time sealed by a phone
+const TimeCTLen = 41
 
 type OwnerRemoval struct {
 	UploadID  uuid.UUID
@@ -70,7 +75,9 @@ type PreviewMedia struct {
 type MemberPreview struct {
 	MemberToken []byte
 	NameCT      []byte
-	Avatar      *AvatarRef
+	// When they were added, sealed by the owner. Null from an older app
+	TimeCT []byte
+	Avatar *AvatarRef
 }
 
 // MemberProfile holds the public bytes members need to render each other. The

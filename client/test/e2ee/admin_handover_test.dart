@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:miuchio/crypto/primitives.dart';
 import 'package:miuchio/crypto/uuid_bytes.dart';
 import 'package:miuchio/data/api/api_error.dart';
+import 'package:miuchio/domain/account/leave_choice.dart';
 import 'package:miuchio/e2ee/admin_handover.dart';
 import 'package:miuchio/e2ee/album_authority.dart';
 import 'package:miuchio/e2ee/authority_api.dart';
@@ -171,10 +172,11 @@ void main() {
         selfToken: _alice,
         successorToken: _bob,
         leave: true,
-        deleteMedia: true);
+        choice: const LeaveChoice(photos: true));
 
     expect(outcome.left, isTrue);
     expect(server.posted.single['delete_media'], isTrue);
+    expect(server.posted.single['delete_interactions'], isFalse);
     expect(wiped.single, _album);
     expect(marker.byAlbum, isEmpty);
   });

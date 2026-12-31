@@ -210,6 +210,7 @@ void main() {
 
     expect(find.byType(SliverGrid), findsNothing);
     expect(find.text(AlbumCopy.firstPhoto), findsOneWidget);
+    expect(find.text(AlbumCopy.batchLimit(30)), findsOneWidget);
   });
 
   testWidgets('a cold album with a failed refresh does not claim to be empty',

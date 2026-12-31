@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:miuchio/data/models/album_model.dart';
 import 'package:miuchio/data/models/album_summary.dart';
 import 'package:miuchio/e2ee/media_record.dart';
@@ -65,6 +68,10 @@ class ActivityRecorder {
         mediaCount: a.mediaCount,
         mediaGeneration: a.mediaGeneration,
         memberTokens: [for (final m in a.memberPreviews) m.memberToken],
+        memberTimes: {
+          for (final m in a.memberPreviews)
+            if (_wire(m.timeCt) case final wire?) m.memberToken: wire,
+        },
         myRole: a.myRole,
         selfToken: a.memberToken,
         rotationRequired: a.rotationRequired,
@@ -245,6 +252,15 @@ class ActivityRecorder {
               'owner_removed': [for (final r in s.ownerRemovals) r.toJson()],
           },
       };
+
+  static Uint8List? _wire(String? ct) {
+    if (ct == null) return null;
+    try {
+      return base64.decode(ct);
+    } on FormatException {
+      return null;
+    }
+  }
 
   static List<T> _refs<T>(
           Object? raw, T? Function(Map<String, dynamic>) parse) =>

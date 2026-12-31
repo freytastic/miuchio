@@ -9,6 +9,7 @@ import 'package:miuchio/data/models/album_summary.dart';
 import 'package:miuchio/data/storage/media_cache_manager.dart';
 import 'package:miuchio/domain/activity/activity_sync.dart';
 import 'package:miuchio/domain/albums/album_cleanup.dart';
+import 'package:miuchio/domain/interactions/interactions.dart';
 import 'package:miuchio/e2ee/album_authority.dart';
 import 'package:miuchio/e2ee/epoch_processor.dart';
 import 'package:miuchio/e2ee/identity.dart';
@@ -28,6 +29,7 @@ class RealtimeRouter {
   final MemberRemovalCoordinator memberRemoval;
   final RotationRecoveryScheduler rotationRecovery;
   final AlbumAuthority authority;
+  final Interactions interactions;
   final void Function(String albumId) onAlbumDeleted;
 
   RealtimeRouter({
@@ -40,6 +42,7 @@ class RealtimeRouter {
     required this.memberRemoval,
     required this.rotationRecovery,
     required this.authority,
+    required this.interactions,
     required this.onAlbumDeleted,
   });
 
@@ -56,6 +59,12 @@ class RealtimeRouter {
         if (albumStr != null) onAlbumDeleted(albumStr);
       case 'e2ee.media_deleted':
         _mediaDeleted(ev.payload);
+      case 'e2ee.interactions_changed':
+        final albumStr = ev.payload['album_id'];
+        final generation = ev.payload['interaction_generation'];
+        if (albumStr is String && generation is int) {
+          interactions.hint(albumStr, generation);
+        }
       case 'e2ee.member_added' || 'e2ee.member_updated':
         final albumStr = ev.payload['album_id'] as String?;
         if (albumStr == null) return;
@@ -130,11 +139,18 @@ class RealtimeRouter {
     final albumStr = payload['album_id'] as String?;
     final ids = payload['media_ids'];
     if (albumStr == null || ids is! List) return;
+    final named = payload['upload_ids'];
+    final uploads =
+        named is List && named.length == ids.length ? named : const [];
     unawaited(() async {
       var news = false;
-      for (final id in ids.whereType<String>()) {
-        if (appState.confirmMediaDeleted(albumStr, id)) news = true;
-        await mediaCache.markDeleted(albumStr, id);
+      for (final (i, id) in ids.indexed) {
+        if (id is! String) continue;
+        // An older server names only the id, so what is held here is meant
+        final said = i < uploads.length ? uploads[i] : null;
+        final upload = said is String ? said : await mediaCache.uploadOf(id);
+        if (appState.confirmMediaDeleted(albumStr, id, upload)) news = true;
+        await mediaCache.markDeleted(albumStr, id, upload);
       }
       // Our own delete already had its listing, only the count is left
       if (news) {

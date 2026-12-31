@@ -5,6 +5,8 @@ import 'package:miuchio/data/api/account_api.dart';
 import 'package:miuchio/data/api/api_error.dart';
 import 'package:miuchio/data/last_answer.dart';
 
+import 'leave_choice.dart';
+
 class DeletionPlan {
   final List<DeletionAlbum> albums;
   const DeletionPlan(this.albums);
@@ -28,20 +30,27 @@ class DeletionPlan {
 class PendingDeletion {
   final String receipt;
   final List<String> sharedAlbumIds;
+  final LeaveChoice choice;
   final bool accepted;
 
   const PendingDeletion({
     required this.receipt,
     required this.sharedAlbumIds,
+    this.choice = LeaveChoice.everything,
     required this.accepted,
   });
 
   PendingDeletion markAccepted() => PendingDeletion(
-      receipt: receipt, sharedAlbumIds: sharedAlbumIds, accepted: true);
+      receipt: receipt,
+      sharedAlbumIds: sharedAlbumIds,
+      choice: choice,
+      accepted: true);
 
   Map<String, dynamic> toJson() => {
         'receipt': receipt,
         'shared_album_ids': sharedAlbumIds,
+        'delete_media': choice.photos,
+        'delete_interactions': choice.interactions,
         'accepted': accepted,
       };
 
@@ -54,6 +63,11 @@ class PendingDeletion {
     return PendingDeletion(
       receipt: receipt,
       sharedAlbumIds: shared.whereType<String>().toList(),
+      // Only an explicit false keeps, an older marker promised to delete
+      choice: LeaveChoice(
+        photos: json['delete_media'] != false,
+        interactions: json['delete_interactions'] != false,
+      ),
       accepted: accepted,
     );
   }
@@ -148,16 +162,19 @@ class AccountDeletion {
 
   Future<PendingDeletion?> pending() => _marker.read();
 
-  Future<DeletionResult> confirm(DeletionPlan plan) async {
+  Future<DeletionResult> confirm(DeletionPlan plan,
+      {LeaveChoice choice = LeaveChoice.everything}) async {
     final pending = PendingDeletion(
       receipt: base64Url.encode(_random(32)).replaceAll('=', ''),
       sharedAlbumIds: [for (final a in plan.shared) a.albumId],
+      choice: choice,
       accepted: false,
     );
     // No request leaves without a marker, or a lost response strands the data
     await _marker.write(pending);
     try {
-      await _api.request(pending.sharedAlbumIds, pending.receipt);
+      await _api.request(
+          pending.sharedAlbumIds, pending.choice, pending.receipt);
       return _finish(pending);
     } on ApiError catch (e) {
       if (e.code == 'E_DELETION_PLAN_STALE') {
@@ -200,7 +217,8 @@ class AccountDeletion {
 
   Future<DeletionResult> _send(PendingDeletion pending) async {
     try {
-      await _api.request(pending.sharedAlbumIds, pending.receipt);
+      await _api.request(
+          pending.sharedAlbumIds, pending.choice, pending.receipt);
       return _finish(pending);
     } on ApiError catch (e) {
       if (e.code == 'E_DELETION_PLAN_STALE') {
