@@ -237,4 +237,61 @@ void main() {
     expect(find.text('5 people'), findsOneWidget);
     expect(world.log, isEmpty);
   });
+
+  testWidgets('a choice that resets during the hold needs a new hold',
+      (tester) async {
+    await _tall(tester);
+    final world = _World();
+    final state = AppState();
+    await world.held.planFor(null, '');
+    state.setAlbums([
+      AlbumModel(
+          id: 'late',
+          nameCt: null,
+          createdAt: DateTime.utc(2026),
+          updatedAt: DateTime.utc(2026)),
+    ]);
+    // One more album to leave, so every tick stays and the button stays on
+    world
+      ..gate = Completer<void>()
+      ..more = const [
+        DeletionAlbum(
+            albumId: 'late',
+            activeMemberCount: 5,
+            ownMediaCount: 0,
+            outcome: DeletionOutcome.leave),
+      ];
+    await tester.pumpWidget(ChangeNotifierProvider.value(
+      value: state,
+      child: MaterialApp(home: DeleteAccountScreen(deletion: world.held)),
+    ));
+    await tester.tap(find.text('3 people'));
+    await tester.tap(find.descendant(
+        of: find.byKey(const Key('deletion-talk')),
+        matching: find.text(AlbumCopy.keepInAlbum)));
+    await tester.pumpAndSettle();
+    expect(find.text(SettingsCopy.keptForGood), findsOneWidget);
+
+    final hold = find.text('Delete account').last;
+    final held = await tester.startGesture(tester.getCenter(hold));
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    world.gate!.complete();
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await held.up();
+    await tester.pumpAndSettle();
+    expect(find.text(SettingsCopy.staying(2)), findsOneWidget);
+    expect(find.text(SettingsCopy.keptForGood), findsNothing);
+    expect(world.log, isEmpty);
+
+    final again = await tester.startGesture(tester.getCenter(hold));
+    for (var i = 0; i < 30; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await again.up();
+    expect(world.choices, [LeaveChoice.everything]);
+  });
 }

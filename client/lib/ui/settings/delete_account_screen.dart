@@ -76,9 +76,20 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
     return plan.shared.every((a) => _ticked.contains(a.albumId));
   }
 
-  Future<void> _delete() async {
+  // Everything a hold agrees to
+  (String, LeaveChoice) get _terms => (
+        ([
+          if (_plan case final plan?)
+            for (final a in plan.albums) '${a.albumId} ${a.outcome.name}'
+        ]..sort())
+            .join(','),
+        _choice,
+      );
+
+  Future<void> _delete((String, LeaveChoice) agreed) async {
     final plan = _plan;
-    if (plan == null || !_ready) return;
+    // A hold can finish before the rebuild that would have stopped it
+    if (plan == null || !_ready || agreed != _terms) return;
     final messenger = ScaffoldMessenger.of(context);
     final rootNav = Navigator.of(context, rootNavigator: true);
     setState(() => _deleting = true);
@@ -109,6 +120,7 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
   @override
   Widget build(BuildContext context) {
     final plan = _plan;
+    final terms = _terms;
     final state = context.watch<AppState>();
     return SettingsPage(
       title: 'Delete account',
@@ -197,7 +209,8 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
         _HoldToDelete(
           enabled: _ready,
           busy: _deleting,
-          onDone: _delete,
+          terms: terms,
+          onDone: () => _delete(terms),
         ),
         Padding(
           padding: const EdgeInsets.only(top: 10),
@@ -367,11 +380,13 @@ class _CoverState extends State<_Cover> {
 class _HoldToDelete extends StatefulWidget {
   final bool enabled;
   final bool busy;
+  final Object terms;
   final VoidCallback onDone;
 
   const _HoldToDelete({
     required this.enabled,
     required this.busy,
+    required this.terms,
     required this.onDone,
   });
 
@@ -390,11 +405,11 @@ class _HoldToDeleteState extends State<_HoldToDelete>
           widget.onDone();
         });
 
-  // A plan that changed under the finger needs a new hold
+  // A plan or choice that changed under the finger needs a new hold
   @override
   void didUpdateWidget(_HoldToDelete old) {
     super.didUpdateWidget(old);
-    if (old.enabled && !widget.enabled) _stop();
+    if (old.enabled && !widget.enabled || old.terms != widget.terms) _stop();
   }
 
   @override
