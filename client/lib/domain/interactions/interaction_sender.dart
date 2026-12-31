@@ -212,16 +212,20 @@ class InteractionSender {
     while (true) {
       final sending = heart.sending;
       if (sending != null) {
+        var settled = true;
         try {
           if (heart.wanted) {
-            await _deliver(sending,
+            settled = await _deliver(sending,
+                wanted: () => heart.wanted,
                 onChanged: (p) => heart.sending = p.withdraw(!heart.wanted));
           } else {
             await _recall(sending);
           }
         } finally {
-          heart.sending = null;
+          if (settled) heart.sending = null;
         }
+        // Taken back meanwhile, and still stored until the server removed it
+        if (!settled) continue;
         await _sync.catchUp(album);
       }
       final (:ids, :blocked) = await _heldHearts(heart);
@@ -450,10 +454,12 @@ class InteractionSender {
   }
 
   // Asks until the answer is definite, then the stored request goes. onChanged
-  // returns the request as it stands with what was wanted meanwhile
-  Future<void> _deliver(PendingInteraction pending,
-      {required PendingInteraction Function(PendingInteraction p)
-          onChanged}) async {
+  // returns the request as it stands with what was wanted meanwhile. False when
+  // it was taken back, and then it stays stored for _recall
+  Future<bool> _deliver(PendingInteraction pending,
+      {required PendingInteraction Function(PendingInteraction p) onChanged,
+      bool Function()? wanted}) async {
+    bool takenBack() => wanted != null && !wanted();
     final album = pending.scope.albumId;
     final fence = _fence(album);
     var p = pending;
@@ -462,8 +468,9 @@ class InteractionSender {
     try {
       while (true) {
         _check(p.scope, fence);
+        if (takenBack()) return false;
         if (_expired(p)) {
-          if (await _resolveBySync(p)) return;
+          if (await _resolveBySync(p)) return true;
           if (_uncertain.add(p.id)) _emit(p.uploadId);
           await _pause(lost++);
           continue;
@@ -471,10 +478,11 @@ class InteractionSender {
         try {
           final seq = await _api.create(album, p.request);
           _check(p.scope, fence);
+          if (takenBack()) return false;
           _landed[p.id] = (p, seq);
           _sync.hint(album, seq);
           await _drop(p.id);
-          return;
+          return true;
         } on ApiError catch (e) {
           _check(p.scope, fence);
           if (_needsNewKey(e) && reseals++ < 3) {
@@ -484,10 +492,10 @@ class InteractionSender {
           }
           if (e.code == 'E_INTERACTION_DELETED') {
             await _drop(p.id);
-            return;
+            return true;
           }
           if (e.code == 'E_CURSOR_STALE' || e.code == 'E_INTERACTION_REUSED') {
-            if (await _resolveBySync(p)) return;
+            if (await _resolveBySync(p)) return true;
           } else if (!_isLost(e)) {
             throw InteractionRefused(_reasonOf(e));
           }
@@ -505,6 +513,8 @@ class InteractionSender {
     } on _Dropped {
       rethrow;
     } on InteractionRefused {
+      // An earlier try may have arrived all the same
+      if (takenBack()) return false;
       await _drop(p.id);
       rethrow;
     } catch (e) {
@@ -518,8 +528,8 @@ class InteractionSender {
     }
   }
 
-  // Taken back in a previous run before its answer came. The server removes it
-  // if it arrived, and is not sent one only to remove it again
+  // Taken back before its answer came, now or in a previous run. The server
+  // removes it if it arrived, and is not sent one only to remove it again
   Future<void> _recall(PendingInteraction p) async {
     final album = p.scope.albumId;
     final fence = _fence(album);

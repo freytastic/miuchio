@@ -179,10 +179,11 @@ void main() {
   });
 
   test('a heart taken back during a key change stays taken back', () async {
-    w.server.answers.addAll([
-      refusal('E_EPOCH_PENDING_ROTATION'),
-      ...List.filled(200, Exception('offline')),
-    ]);
+    w.server.answers.add(refusal('E_EPOCH_PENDING_ROTATION'));
+    var offline = true;
+    w.server.onDelete = () async {
+      if (offline) throw http.ClientException('offline');
+    };
     final asked = Completer<void>();
     final gate = Completer<void>();
     w.refreshKeys = () async {
@@ -194,9 +195,61 @@ void main() {
     await asked.future;
     w.sender.setHeart(w.scope!, target, false);
     gate.complete();
-    await until(() async => w.server.requests.length > 1);
-    final stored = (await w.store.pending()).single;
-    expect((stored.epoch, stored.withdrawn), (1, true));
+    await until(() async => (await w.store.pending()).single.epoch == 1);
+    expect((await w.store.pending()).single.withdrawn, isTrue);
+    offline = false;
+    await quiet();
+    expect(w.server.requests, hasLength(1));
+    expect(await w.store.pending(), isEmpty);
+  });
+
+  test('a heart taken back while offline is never sent again', () async {
+    w.server.answers.add(Exception('offline'));
+    w.sender.setHeart(w.scope!, target, true);
+    await until(() async => w.server.requests.isNotEmpty);
+    w.sender.setHeart(w.scope!, target, false);
+    await quiet();
+    expect(w.server.requests, hasLength(1));
+    expect(w.server.generation, 0);
+    expect(await w.store.pending(), isEmpty);
+  });
+
+  test('a heart that lands after it was taken back stays stored until it is gone',
+      () async {
+    var offline = true;
+    w.server.onDelete = () async {
+      if (offline) throw http.ClientException('offline');
+    };
+    w.server.onStored = () async {
+      w.server.onStored = null;
+      w.sender.setHeart(w.scope!, target, false);
+    };
+    w.sender.setHeart(w.scope!, target, true);
+    await until(() async => w.server.live.isNotEmpty);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect((await w.store.pending()).single.withdrawn, isTrue);
+
+    // The app dies before the removal got through
+    await w.close();
+    await w.restart();
+    offline = false;
+    await w.sender.restore();
+    await quiet();
+    expect(w.server.requests, hasLength(1));
+    expect(w.server.live, isEmpty);
+    expect(await w.store.pending(), isEmpty);
+  });
+
+  test('a retry refused after the heart was taken back still removes it',
+      () async {
+    w.server.answers.addAll([const LostAnswer(), refusal('E_ALBUM_FULL')]);
+    w.sender.setHeart(w.scope!, target, true);
+    await until(() async => w.server.live.isNotEmpty);
+    w.sender.setHeart(w.scope!, target, false);
+    await quiet();
+    expect(w.server.live, isEmpty);
+    expect(w.sender.takeHeartRefusal(upload), isNull);
+    expect(await w.store.pending(), isEmpty);
   });
 
   for (final (:arrived, :answer) in [
@@ -207,6 +260,7 @@ void main() {
         'a heart taken back before a restart is not sent again, '
         '${arrived ? 'and goes if it arrived' : 'nor announced'}', () async {
       w.server.answers.addAll([answer, ...List.filled(200, Exception('off'))]);
+      w.server.onDelete = () async => throw http.ClientException('offline');
       w.sender.setHeart(w.scope!, target, true);
       await until(() async => w.server.requests.isNotEmpty);
       w.sender.setHeart(w.scope!, target, false);
