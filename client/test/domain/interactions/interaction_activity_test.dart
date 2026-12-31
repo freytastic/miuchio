@@ -95,6 +95,20 @@ void main() {
     expect(ledger.entries.containsKey(mineLocked), isTrue);
   });
 
+  test('a time that cannot be believed is not called exact', () async {
+    await w.post(w.ann, mine);
+    final wrong =
+        await w.post(w.ann, mine, at: start.add(const Duration(days: 40)));
+    await w.sync.catchUp(album);
+    final news = await activity.weigh(await w.ledger());
+    expect({
+      for (final e in news.events) e.interactionId == wrong: e.exact,
+    }, {
+      true: false,
+      false: true,
+    });
+  });
+
   test('a claimed time is believed only within the album and near now', () {
     final created = DateTime.utc(2026, 12, 1);
     InteractionTime of(DateTime sent) => InteractionTime.of(

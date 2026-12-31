@@ -274,6 +274,36 @@ void main() {
     expect(security.single.event, isA<MemberJoined>());
   });
 
+  test('only the day of a row is readable, and it still sorts by time',
+      () async {
+    final day = DateTime.utc(2026, 9, 20);
+    await store.record([
+      photos('early', when: day.add(const Duration(hours: 3, minutes: 7))),
+      photos('late', when: day.add(const Duration(hours: 22, minutes: 41))),
+    ]);
+    expect((await store.read()).map((r) => r.event.id), ['late', 'early']);
+    await store.close();
+
+    Future<Set<Object?>> stored() async {
+      final raw = await databaseFactory.openDatabase('${dir.path}/activity.db');
+      final rows = await raw.query('activity', columns: ['at']);
+      await raw.close();
+      return {for (final r in rows) r['at']};
+    }
+
+    expect(await stored(), {day.millisecondsSinceEpoch});
+
+    // Rows an earlier version wrote with the full time
+    final raw = await databaseFactory.openDatabase('${dir.path}/activity.db');
+    await raw.rawUpdate('UPDATE activity SET at = at + 12345678');
+    await raw.setVersion(3);
+    await raw.close();
+    store = await ActivityStore.open(cacheRootKey: key, dir: dir);
+    await store.close();
+    expect(await stored(), {day.millisecondsSinceEpoch});
+    store = await ActivityStore.open(cacheRootKey: key, dir: dir);
+  });
+
   test('newest rows come back first', () async {
     await store.record([
       photos('old', when: DateTime.utc(2026, 9, 1)),

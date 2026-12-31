@@ -255,7 +255,8 @@ sealed class InteractionEvent extends ActivityEvent {
     required this.seq,
     required this.author,
     required this.record,
-  }) : super(exact: true);
+    required super.exact,
+  });
 
   @override
   ActivityLane get lane => ActivityLane.albums;
@@ -269,6 +270,7 @@ class PhotoHearted extends InteractionEvent {
     required super.seq,
     required super.author,
     required super.record,
+    super.exact = true,
   }) : super(id: 'heart:$albumId:$interactionId');
 }
 
@@ -283,5 +285,6 @@ class PhotoCommented extends InteractionEvent {
     required super.author,
     required super.record,
     required this.onMine,
+    super.exact = true,
   }) : super(id: 'comment:$albumId:$interactionId');
 }

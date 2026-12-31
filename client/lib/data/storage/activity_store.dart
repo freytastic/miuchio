@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart' as cg;
+import 'package:flutter/foundation.dart' show mergeSort;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
@@ -13,9 +14,16 @@ import 'package:miuchio/domain/activity/activity_event.dart';
 import 'package:miuchio/e2ee/media_record.dart';
 
 // Seal social graph payloads and hash row keys so album ids remain hidden
-// Only ordering and read state stay clear
+// Only the day, the order of arrival and read state stay clear
 
 const String _activityAad = 'miuchio.activity-v1';
+
+const int _dayMs = Duration.millisecondsPerDay;
+
+int _day(DateTime at) {
+  final ms = at.millisecondsSinceEpoch;
+  return ms - ms % _dayMs;
+}
 
 abstract class ActivityFeed {
   Future<List<StoredActivity>> read({ActivityLane? lane});
@@ -53,7 +61,7 @@ class ActivityStore implements ActivityFeed {
     if (!root.existsSync()) root.createSync(recursive: true);
     final db = await openDatabase(
       p.join(root.path, 'activity.db'),
-      version: 3,
+      version: 4,
       onUpgrade: (db, from, _) async {
         if (from < 2) {
           await db.execute(
@@ -62,6 +70,9 @@ class ActivityStore implements ActivityFeed {
         if (from < 3) {
           await db.execute(
               'ALTER TABLE activity ADD COLUMN pending INTEGER NOT NULL DEFAULT 0');
+        }
+        if (from < 4) {
+          await db.execute('UPDATE activity SET at = at - at % $_dayMs');
         }
       },
       onCreate: (db, _) async {
@@ -143,7 +154,7 @@ class ActivityStore implements ActivityFeed {
         {
           'row_key': await _rowKey(e.id),
           'lane': e.lane.index,
-          'at': e.at.millisecondsSinceEpoch,
+          'at': _day(e.at),
           'seen': 0,
           // Row keys are hashed, so pruning needs its own mark to spare these
           'pending': e is RemovalRequested ? 1 : 0,
@@ -160,7 +171,7 @@ class ActivityStore implements ActivityFeed {
       'activity',
       where: lane == null ? null : 'lane = ?',
       whereArgs: lane == null ? null : [lane.index],
-      orderBy: 'at DESC',
+      orderBy: 'rowid',
     );
     final out = <StoredActivity>[];
     for (final r in rows) {
@@ -173,6 +184,8 @@ class ActivityStore implements ActivityFeed {
         dismissed: (r['dismissed'] as int) == 1,
       ));
     }
+    // The exact time is only inside the seal. Stable, so ties keep their order
+    mergeSort(out, compare: (a, b) => b.event.at.compareTo(a.event.at));
     return out;
   }
 
@@ -228,7 +241,7 @@ class ActivityStore implements ActivityFeed {
       }
       await _db.update(
         'activity',
-        {'payload': await _seal(e), 'at': e.at.millisecondsSinceEpoch},
+        {'payload': await _seal(e), 'at': _day(e.at)},
         where: 'row_key = ?',
         whereArgs: [await _rowKey(e.id)],
       );
@@ -454,6 +467,7 @@ ActivityEvent? _fromJson(Map<String, dynamic> j) {
         seq: j['seq'] as int,
         author: j['by'] as String,
         record: MediaRecord.fromJson(j['record'] as Map<String, dynamic>),
+        exact: j['exact'] == true,
       ),
     'comment' => PhotoCommented(
         interactionId: j['item'] as String,
@@ -463,6 +477,7 @@ ActivityEvent? _fromJson(Map<String, dynamic> j) {
         author: j['by'] as String,
         record: MediaRecord.fromJson(j['record'] as Map<String, dynamic>),
         onMine: j['mine'] == true,
+        exact: j['exact'] == true,
       ),
     _ => null,
   };

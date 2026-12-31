@@ -82,7 +82,8 @@ class InteractionActivity {
                 at: at,
                 seq: e.seq,
                 author: e.author,
-                record: record)
+                record: record,
+                exact: !time.seen)
             : PhotoCommented(
                 interactionId: e.id,
                 albumId: album,
@@ -90,7 +91,8 @@ class InteractionActivity {
                 seq: e.seq,
                 author: e.author,
                 record: record,
-                onMine: mine));
+                onMine: mine,
+                exact: !time.seen));
       }
     }
     return (events: events, settled: settled);
