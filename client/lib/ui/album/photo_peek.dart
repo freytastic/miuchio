@@ -371,28 +371,6 @@ class _Said extends StatelessWidget {
       );
 }
 
-// Says that a tap on the photo opens it
-class _OpenMark extends StatelessWidget {
-  const _OpenMark();
-
-  @override
-  Widget build(BuildContext context) => const Positioned(
-        top: 8,
-        right: 8,
-        child: ExcludeSemantics(
-          child: SizedBox.square(
-            dimension: 26,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                  color: Color(0x801C1917), shape: BoxShape.circle),
-              child: Icon(Icons.arrow_outward_rounded,
-                  size: 17, color: Colors.white),
-            ),
-          ),
-        ),
-      );
-}
-
 class _Rise extends StatelessWidget {
   final Animation<double> at;
   final double from;
@@ -531,7 +509,6 @@ class _PeekImageState extends State<_PeekImage> {
             _showFull,
           ),
         ),
-        const _OpenMark(),
       ],
     );
   }
