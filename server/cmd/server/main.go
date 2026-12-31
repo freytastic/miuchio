@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"log"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -20,6 +22,7 @@ import (
 	"github.com/freytastic/miuchio/internal/handler"
 	"github.com/freytastic/miuchio/internal/interactionkey"
 	"github.com/freytastic/miuchio/internal/middleware"
+	"github.com/freytastic/miuchio/internal/push"
 	"github.com/freytastic/miuchio/internal/repository"
 	"github.com/freytastic/miuchio/internal/service"
 	"github.com/freytastic/miuchio/internal/storage"
@@ -170,9 +173,10 @@ func main() {
 	accountDeletionRepo := repository.NewAccountDeletionRepository(dbPool, linker)
 	accountDeletionRepo.SetInteractions(interactionVault)
 	accountDeletions := service.NewAccountDeletionService(accountDeletionRepo, mediaService, hub)
+	accountRef := middleware.NewAccountKeys(cfg.EmailHMACKey).Ref
 	interactionService := service.NewInteractionService(
 		repository.NewInteractionRepository(dbPool, interactionVault), interactionVault,
-		repository.NewInteractionBudget(rdb, middleware.NewAccountKeys(cfg.EmailHMACKey).Ref), authorityRepo, hub, inviteRepo, cfg.InteractionWrites)
+		repository.NewInteractionBudget(rdb, accountRef), authorityRepo, hub, inviteRepo, cfg.InteractionWrites)
 	webDeletions := service.NewWebDeletionService(repository.NewDeletionCodeRepository(rdb), userRepo,
 		repository.NewDeletionTicketRepository(rdb), accountDeletions, emailService, cfg.EmailHMACKey)
 
@@ -198,6 +202,25 @@ func main() {
 	safetyHandler := handler.NewSafetyHandler(blockService)
 	wsHandler := handler.NewWSHandler(hub, ticketStore, sessionRepo)
 
+	pushRepo := repository.NewPushRepository(dbPool, interactionVault, linker)
+	pushSenders := map[string]push.Sender{}
+	if cfg.FCMServiceAccount != "" {
+		if fcm, err := push.NewFCM(cfg.FCMServiceAccount); err != nil {
+			log.Printf("FCM_SERVICE_ACCOUNT is unusable, alerts on Android stay off: %v", err)
+		} else {
+			pushSenders[push.Android] = fcm
+		}
+	}
+	pushService := service.NewPushService(pushRepo, slices.Collect(maps.Keys(pushSenders)))
+	if cfg.PushDelivery && len(pushSenders) > 0 {
+		alerts := push.NewDispatcher(pushRepo, push.NewRedisSpacing(rdb, accountRef), pushSenders)
+		interactionService.SetAlerts(alerts)
+		mediaService.SetAlerts(alerts)
+		memberInviteHandler.SetAlerts(alerts)
+		accountDeletions.SetAlerts(alerts)
+		albumHandler.SetAlerts(alerts)
+	}
+
 	r := newRouter(cfg, routes{
 		authenticate:  middleware.NewAuthMiddleware(sessionRepo).Authenticate,
 		requireMember: middleware.RequireMember(albumRepo, "id"),
@@ -212,6 +235,7 @@ func main() {
 		account:       accountHandler,
 		backup:        backupHandler,
 		webDeletion:   webDeletionHandler,
+		push:          handler.NewPushHandler(pushService),
 		safety:        safetyHandler,
 		interaction:   handler.NewInteractionHandler(interactionService),
 		ws:            wsHandler,
@@ -259,6 +283,7 @@ func main() {
 		interactionService.Run(cleanupCtx)
 	}()
 	go webDeletions.RunMailer(cleanupCtx)
+	go pushService.Run(cleanupCtx)
 	go hub.RunEviction(cleanupCtx, 30*time.Second, userRepo.InactiveAmong)
 
 	serverErrors := make(chan error, 1)

@@ -54,7 +54,7 @@ func (h *BackupHandler) Put(w http.ResponseWriter, r *http.Request) {
 	rc := http.NewResponseController(w)
 	_ = rc.SetReadDeadline(time.Now().Add(backupReadTimeout))
 	_ = rc.SetWriteDeadline(time.Now().Add(backupWriteTimeout))
-	userID, sessionID, ok := backupCaller(w, r)
+	userID, sessionID, ok := sessionCaller(w, r)
 	if !ok {
 		return
 	}
@@ -79,7 +79,7 @@ func (h *BackupHandler) Put(w http.ResponseWriter, r *http.Request) {
 
 // Delete handles DELETE /users/me/backup
 func (h *BackupHandler) Delete(w http.ResponseWriter, r *http.Request) {
-	userID, sessionID, ok := backupCaller(w, r)
+	userID, sessionID, ok := sessionCaller(w, r)
 	if !ok {
 		return
 	}
@@ -99,7 +99,7 @@ func (h *BackupHandler) Delete(w http.ResponseWriter, r *http.Request) {
 // Restored handles POST /users/me/backup/restored with the version the new
 // phone downloaded
 func (h *BackupHandler) Restored(w http.ResponseWriter, r *http.Request) {
-	userID, sessionID, ok := backupCaller(w, r)
+	userID, sessionID, ok := sessionCaller(w, r)
 	if !ok {
 		return
 	}
@@ -118,8 +118,8 @@ func (h *BackupHandler) Restored(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]int64{"key_generation": generation})
 }
 
-// Writes and restores are checked against the caller's own session
-func backupCaller(w http.ResponseWriter, r *http.Request) (uuid.UUID, uuid.UUID, bool) {
+// For requests that act on the caller's own session, not only the account
+func sessionCaller(w http.ResponseWriter, r *http.Request) (uuid.UUID, uuid.UUID, bool) {
 	userID, ok := middleware.MustGetUserID(w, r)
 	if !ok {
 		return uuid.Nil, uuid.Nil, false
