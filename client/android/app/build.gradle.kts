@@ -1,3 +1,4 @@
+import groovy.json.JsonSlurper
 import java.util.Properties
 
 plugins {
@@ -15,6 +16,26 @@ val keyProperties = Properties().apply {
 val hasUploadKey = keyProperties.isNotEmpty()
 // Set by flash.sh: sideloaded builds become Miuchio Dev and may use the debug key
 val devBuild = System.getenv("MIUCHIO_DEV_BUILD") == "true"
+
+// Downloaded from the Firebase console. Without it the app
+// still builds, with push notifications unavailable
+fun firebaseValues(name: String, appId: String): Map<String, String> {
+    val file = rootProject.file("firebase/$name")
+    if (!file.exists()) return emptyMap()
+    val json = JsonSlurper().parse(file) as Map<*, *>
+    val project = json["project_info"] as Map<*, *>
+    val client = (json["client"] as List<*>).map { it as Map<*, *> }.firstOrNull {
+        val info = (it["client_info"] as Map<*, *>)["android_client_info"] as Map<*, *>
+        info["package_name"] == appId
+    } ?: throw GradleException("android/firebase/$name is not for $appId")
+    val key = (client["api_key"] as List<*>).first() as Map<*, *>
+    return mapOf(
+        "google_app_id" to (client["client_info"] as Map<*, *>)["mobilesdk_app_id"],
+        "google_api_key" to key["current_key"],
+        "gcm_defaultSenderId" to project["project_number"],
+        "project_id" to project["project_id"],
+    ).mapValues { it.value as String }
+}
 
 gradle.taskGraph.whenReady {
     val storeBuild = allTasks.any {
@@ -68,7 +89,12 @@ android {
         // flutter run uninstalls an app whose signature differs, so a debug build
         // under the store ID would delete the store app's keys
         configureEach {
-            if (name != "release" || devBuild) {
+            val dev = name != "release" || devBuild
+            firebaseValues(
+                if (dev) "dev.json" else "live.json",
+                "com.freytastic.miuchio" + if (dev) ".dev" else ""
+            ).forEach { (key, value) -> resValue("string", key, value) }
+            if (dev) {
                 applicationIdSuffix = ".dev"
                 manifestPlaceholders["appLabel"] = "Miuchio Dev"
                 manifestPlaceholders["appIcon"] = "@mipmap/ic_launcher_dev"
@@ -89,4 +115,7 @@ flutter {
 dependencies {
     // Reads HEIF orientation unavailable from framework ExifInterface
     implementation("androidx.exifinterface:exifinterface:1.3.7")
+    // Messaging only, never Analytics
+    implementation("com.google.firebase:firebase-messaging:26.0.3")
+    implementation("com.google.android.gms:play-services-base:18.9.0")
 }

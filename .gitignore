@@ -30,6 +30,7 @@ client/.swiftpm/
 client/migrate_working_dir/
 
 client/flash.sh
+client/android/firebase/
 
 # IntelliJ related
 client/*.iml

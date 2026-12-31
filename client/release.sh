@@ -38,6 +38,9 @@ if [ "$PLATFORM" = "android" ]; then
         echo "android/key.properties is missing, it points at the Play upload key"
         exit 1
     fi
+    if [ ! -f android/firebase/live.json ]; then
+        echo "NOTE: android/firebase/live.json is missing, this build has no push notifications"
+    fi
     flutter build appbundle --release --dart-define=API_BASE_URL="$API"
     echo "Upload this file to Play: build/app/outputs/bundle/release/app-release.aab"
 else
