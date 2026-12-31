@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"github.com/freytastic/miuchio/internal/apierr"
 	"github.com/freytastic/miuchio/internal/middleware"
 	"github.com/freytastic/miuchio/internal/model"
+	"github.com/freytastic/miuchio/internal/push"
 	"github.com/freytastic/miuchio/internal/repository"
 	"github.com/freytastic/miuchio/internal/service"
 	"github.com/freytastic/miuchio/internal/ws"
@@ -30,11 +32,14 @@ type AlbumHandler struct {
 	albumService *service.AlbumService
 	notifier     MemberNotifier
 	resolver     MemberResolver
+	alerts       push.Alerter
 }
 
 func NewAlbumHandler(s *service.AlbumService, notifier MemberNotifier, resolver MemberResolver) *AlbumHandler {
 	return &AlbumHandler{albumService: s, notifier: notifier, resolver: resolver}
 }
+
+func (h *AlbumHandler) SetAlerts(a push.Alerter) { h.alerts = a }
 
 // Accept all padded and unpadded base64 forms used by old clients
 func decodeMemberTokenPath(s string) ([]byte, error) {
@@ -149,6 +154,7 @@ func (h *AlbumHandler) ListAlbums(w http.ResponseWriter, r *http.Request) {
 			"role":                a.UserRole,
 			"member_token":        base64.StdEncoding.EncodeToString(a.MemberToken),
 			"joins":               a.Joins,
+			"accepted":            a.Accepted,
 			"media_count":         a.Summary.MediaCount,
 			"active_member_count": a.Summary.ActiveMemberCount,
 			"latest_activity_at":  a.Summary.LatestActivityAt,
@@ -374,6 +380,31 @@ func (h *AlbumHandler) UpdateMyProfileCT(w http.ResponseWriter, r *http.Request)
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// AcceptAlbum handles PUT /albums/{id}/members/me/accepted, sent once the
+// person accepted this stay on their phone
+func (h *AlbumHandler) AcceptAlbum(w http.ResponseWriter, r *http.Request) {
+	_, albumID, token, ok := scopedCaller(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Generation int `json:"generation"`
+	}
+	if !readSmallBody(w, r, &req) {
+		return
+	}
+	err := h.albumService.AcceptAlbum(r.Context(), albumID, token, req.Generation)
+	if errors.Is(err, repository.ErrMembershipChanged) {
+		apierr.Write(w, r, apierr.MembershipChanged("the membership changed ; refresh the album"))
+		return
+	}
+	if err != nil {
+		apierr.Write(w, r, apierr.Internal("failed to accept the album").WithCause(err))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // Notifies the removed member directly because the active member fanout
 // excludes it. Revocation commits before notification
 func (h *AlbumHandler) RemoveAlbumMember(w http.ResponseWriter, r *http.Request) {
@@ -405,8 +436,21 @@ func (h *AlbumHandler) finishRemoval(w http.ResponseWriter, r *http.Request, alb
 	}
 	if !res.AlreadyRevoked {
 		h.notifyRevoked(r.Context(), albumID, targetToken, res.Media)
+		h.alertRevoked(r, albumID, targetToken)
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// Someone who left on their own hears nothing
+func (h *AlbumHandler) alertRevoked(r *http.Request, albumID uuid.UUID, removedToken []byte) {
+	if h.alerts == nil {
+		return
+	}
+	caller, _ := middleware.MustGetMemberToken(r)
+	if !bytes.Equal(caller, removedToken) {
+		h.alerts.Alert(push.Event{Kind: push.RemovedFromAlbum, AlbumID: albumID, To: removedToken})
+	}
+	h.alerts.Alert(push.Event{Kind: push.MembersChanged, AlbumID: albumID, Except: caller})
 }
 
 // Notification failures cannot roll back the committed revocation

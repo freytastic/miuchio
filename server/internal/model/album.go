@@ -25,7 +25,9 @@ type AlbumWithMemberInfo struct {
 	UserRole    string `json:"user_role"`
 	MemberToken []byte `json:"member_token"`
 	Joins       int    `json:"joins"`
-	Summary     AlbumSummary
+	// The person accepted this stay on their phone
+	Accepted bool `json:"accepted"`
+	Summary  AlbumSummary
 	// Nil while the newest photo leads
 	Cover *CoverRef
 }

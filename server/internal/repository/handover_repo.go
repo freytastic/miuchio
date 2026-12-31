@@ -216,7 +216,8 @@ func (r *AlbumRepository) HandoverTx(ctx context.Context, q HandoverRequest) (Ha
 	}
 	if _, err := tx.Exec(ctx,
 		`UPDATE album_members
-		 SET role = CASE WHEN member_token = $2 THEN 'admin' ELSE 'member' END
+		 SET role = CASE WHEN member_token = $2 THEN 'admin' ELSE 'member' END,
+		     accepted_joins = CASE WHEN member_token = $2 THEN joins ELSE accepted_joins END
 		 WHERE album_id = $1 AND member_token IN ($2, $3)`,
 		q.AlbumID, q.NewToken, q.CallerToken,
 	); err != nil {

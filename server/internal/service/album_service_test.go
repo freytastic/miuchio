@@ -355,6 +355,8 @@ func TestRemoveMember_CallerRevokedMidFlight(t *testing.T) {
 func (m *removeMemberStore) HandoverTx(context.Context, repository.HandoverRequest) (repository.HandoverResult, error) {
 	return repository.HandoverResult{}, nil
 }
+func (m *removeMemberStore) AcceptAlbum(context.Context, uuid.UUID, []byte, int) error { return nil }
+
 func (m *removeMemberStore) HandoverOutcome(context.Context, uuid.UUID) (uuid.UUID, byte, error) {
 	return uuid.Nil, 0, nil
 }
