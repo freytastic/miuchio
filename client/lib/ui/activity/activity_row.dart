@@ -1,10 +1,12 @@
-import 'dart:ui' show ImageFilter;
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:miuchio/e2ee/media_record.dart';
 import 'package:miuchio/ui/album/member_avatars.dart';
+import 'package:miuchio/ui/album/talk_copy.dart';
 import 'package:miuchio/ui/theme/warm_tokens.dart';
 import 'package:miuchio/ui/widgets/member_face.dart';
+import 'package:miuchio/ui/widgets/photo_glyphs.dart';
 
 import 'activity_copy.dart';
 
@@ -48,6 +50,158 @@ class _ActivityPressState extends State<ActivityPress> {
   }
 }
 
+class ActivityLine extends StatelessWidget {
+  final Widget face;
+  final List<Said> said;
+  final String? when;
+  final Widget? quote;
+  final String? small;
+  final Widget? tail;
+  final VoidCallback? onTap;
+
+  const ActivityLine({
+    super.key,
+    required this.face,
+    required this.said,
+    this.when,
+    this.quote,
+    this.small,
+    this.tail,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) => ActivityPress(
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 70),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 11),
+            child: Row(children: [
+              ExcludeSemantics(child: face),
+              const SizedBox(width: 13),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text.rich(TextSpan(children: [
+                      for (final s in said)
+                        TextSpan(
+                            text: s.text,
+                            style: s.strong ? Warm.acLead : Warm.acLine),
+                      if (when case final time?) ...[
+                        TextSpan(
+                            text: ' ',
+                            style: Warm.acLine.copyWith(letterSpacing: 1.8)),
+                        // Never broken over two lines
+                        TextSpan(
+                            text: time.replaceAll(' ', '\u00A0'),
+                            style: Warm.acTime),
+                      ],
+                    ])),
+                    if (quote != null) quote!,
+                    if (small case final small?)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(small, style: Warm.acMuted),
+                      ),
+                  ],
+                ),
+              ),
+              if (tail != null) ...[const SizedBox(width: 13), tail!],
+            ]),
+          ),
+        ),
+      );
+}
+
+const double lineFace = 40;
+
+class ActivityPair extends StatelessWidget {
+  final ActivityFace front;
+  final ActivityFace behind;
+
+  const ActivityPair({super.key, required this.front, required this.behind});
+
+  static const double size = 28;
+
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+        dimension: lineFace,
+        child: Stack(children: [
+          Positioned(left: 0, top: 0, child: behind),
+          Positioned(left: 12, top: 12, child: front),
+        ]),
+      );
+}
+
+const _paper = Color(0xFFFAF8F3);
+const _ring = BoxShadow(color: _paper, spreadRadius: 2);
+
+// One photo for the row. More than one shows as an edge behind it
+class ActivityTile extends StatelessWidget {
+  final Widget photo;
+  final Widget? under;
+  final bool heart;
+
+  const ActivityTile(
+      {super.key, required this.photo, this.under, this.heart = false});
+
+  static final _corners = BorderRadius.circular(10);
+
+  static Widget _print(Widget photo, {bool ring = false}) => DecoratedBox(
+        decoration: BoxDecoration(
+          color: const Color(0xFFEBE5DB),
+          borderRadius: _corners,
+          boxShadow: ring ? const [_ring] : null,
+        ),
+        child: ClipRRect(borderRadius: _corners, child: photo),
+      );
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+        child: SizedBox.square(
+          dimension: 48,
+          child: Stack(clipBehavior: Clip.none, children: [
+            if (under case final under?)
+              Positioned(
+                left: -1,
+                top: -1,
+                right: 7,
+                bottom: 7,
+                child: Transform.rotate(
+                    angle: -9 * math.pi / 180, child: _print(under)),
+              ),
+            Positioned.fill(
+              left: under == null ? 0 : 4,
+              top: under == null ? 0 : 4,
+              child: _print(photo, ring: under != null),
+            ),
+            if (heart)
+              const Positioned(
+                left: -7,
+                bottom: -5,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Color(0xFFF6E4DA),
+                    shape: BoxShape.circle,
+                    boxShadow: [_ring],
+                  ),
+                  child: SizedBox.square(
+                    dimension: 21,
+                    child: Center(
+                      child: HeartGlyph(
+                          filled: true, size: 12, color: Color(0xFFA85B49)),
+                    ),
+                  ),
+                ),
+              ),
+          ]),
+        ),
+      );
+}
+
 // One event: the face with what happened on it, the line, and where
 class ActivityItem extends StatelessWidget {
   final LineCopy line;
@@ -56,7 +210,6 @@ class ActivityItem extends StatelessWidget {
   // A trailing pill in place of the chevron
   final String? pill;
   final String? note;
-  final Widget? shots;
 
   const ActivityItem({
     super.key,
@@ -65,7 +218,6 @@ class ActivityItem extends StatelessWidget {
     this.onTap,
     this.pill,
     this.note,
-    this.shots,
   });
 
   @override
@@ -101,10 +253,6 @@ class ActivityItem extends StatelessWidget {
                     const SizedBox(height: 6),
                     Text(note!, style: Warm.acMuted),
                   ],
-                  if (shots != null) ...[
-                    const SizedBox(height: 9),
-                    shots!,
-                  ],
                 ],
               ),
             ),
@@ -121,6 +269,71 @@ class ActivityItem extends StatelessWidget {
               ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+// A comment opened for as long as its row is on screen, never stored with it
+// and gone while the app is away
+class ActivityQuote extends StatefulWidget {
+  final Future<String?> Function() load;
+
+  const ActivityQuote({super.key, required this.load});
+
+  @override
+  State<ActivityQuote> createState() => _ActivityQuoteState();
+}
+
+class _ActivityQuoteState extends State<ActivityQuote> {
+  String? _text;
+  bool _none = false;
+  int _loads = 0;
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(onHide: _hide, onResume: _load);
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  void _hide() {
+    _loads++;
+    setState(() => _text = null);
+  }
+
+  void _load() {
+    final load = ++_loads;
+    widget.load().then((text) {
+      if (!mounted || load != _loads) return;
+      setState(() {
+        _text = text;
+        _none = text == null;
+      });
+    }, onError: (_) {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_none) return const SizedBox.shrink();
+    final text = _text;
+    final shown = text == null ? null : plainText(text);
+    return Padding(
+      padding: const EdgeInsets.only(top: 3),
+      // Its line is held while it opens, so the rows below stay where they are
+      child: Text(
+        shown ?? '',
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        textDirection: shown == null ? null : directionOf(shown),
+        style: Warm.acTalkQuote,
       ),
     );
   }
@@ -155,74 +368,6 @@ class ActivityPill extends StatelessWidget {
   }
 }
 
-// Up to three photos, the fourth blurred under how many more
-class ActivityShots extends StatelessWidget {
-  final List<MediaRecord> previews;
-  final int total;
-  final ActivityThumb? thumb;
-
-  const ActivityShots(
-      {super.key, required this.previews, required this.total, this.thumb});
-
-  @override
-  Widget build(BuildContext context) {
-    final shots = previews.take(total.clamp(0, 4)).toList();
-    if (shots.isEmpty) return const SizedBox.shrink();
-    final width = MediaQuery.sizeOf(context).width;
-    final narrow = width <= 360;
-    final tile = narrow ? 28.0 : (width * 0.0925).clamp(28.0, 40.0);
-    final radius = BorderRadius.circular(narrow ? 6 : 7);
-    final shown = shots.take(3).toList();
-    final more = total - shown.length;
-    final t = thumb;
-
-    Widget box(Widget child, Color ground) => ClipRRect(
-          borderRadius: radius,
-          child: SizedBox.square(
-            dimension: tile,
-            child: ColoredBox(color: ground, child: child),
-          ),
-        );
-
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (var i = 0; i < shown.length; i++) ...[
-          if (i > 0) SizedBox(width: narrow ? 3 : 4),
-          box(t == null ? const SizedBox.expand() : t(shown[i]),
-              const Color(0xFFEBE5DB)),
-        ],
-        if (more > 0) ...[
-          SizedBox(width: narrow ? 3 : 4),
-          box(
-            Stack(fit: StackFit.expand, children: [
-              if (shots.length > 3 && t != null)
-                OverflowBox(
-                  maxWidth: tile * 1.24,
-                  maxHeight: tile * 1.24,
-                  child: ImageFiltered(
-                    imageFilter: ImageFilter.blur(sigmaX: 3, sigmaY: 3),
-                    child: SizedBox.square(
-                        dimension: tile * 1.24, child: t(shots[3])),
-                  ),
-                ),
-              ColoredBox(
-                color: const Color(0x751E1610),
-                child: Center(
-                  child: Text('+$more',
-                      style: Warm.acMore.copyWith(
-                          fontSize: (width * 0.0315).clamp(11.0, 13.0))),
-                ),
-              ),
-            ]),
-            const Color(0xFF776B61),
-          ),
-        ],
-      ],
-    );
-  }
-}
-
 // Unresolved sealed names appear only as their stable album colour
 class ActivityFace extends StatelessWidget {
   final String? albumId;
@@ -232,6 +377,9 @@ class ActivityFace extends StatelessWidget {
   final IconData? glyph;
   final IconData? mark;
   final bool markWarn;
+  final double size;
+  final TextStyle? style;
+  final bool ring;
 
   const ActivityFace({
     super.key,
@@ -241,9 +389,10 @@ class ActivityFace extends StatelessWidget {
     this.glyph,
     this.mark,
     this.markWarn = false,
+    this.size = 37,
+    this.style,
+    this.ring = false,
   });
-
-  static const double size = 37;
 
   @override
   Widget build(BuildContext context) {
@@ -263,9 +412,10 @@ class ActivityFace extends StatelessWidget {
                 ? const Color(0x0F1C1917)
                 : MemberAvatars.hueFor(t).withValues(alpha: 0.95),
             photo: photo,
+            shadow: ring ? const [_ring] : null,
             child: glyph != null
                 ? Icon(glyph, size: 16, color: Warm.inkSoft)
-                : Text(initial, style: Warm.acFace),
+                : Text(initial, style: style ?? Warm.acFace),
           ),
           if (mark != null)
             Positioned(
