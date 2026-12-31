@@ -407,6 +407,10 @@ void main() async {
   // Seen state must survive media cache eviction
   final seenStore = await SealedSeenStore.open(cacheRootKey: cacheRootKey);
   final safetyStore = await SafetyStore.open(cacheRootKey: cacheRootKey);
+  // Opened before albumCleanup exists. Its first pass needs wipeLocalAlbum,
+  // which is only set if nothing is awaited in between
+  final interactionStore =
+      await InteractionStore.open(cacheRootKey: cacheRootKey);
   final mediaCacheManager = MediaCacheManager(
     plaintext: mediaPlaintextCache,
     ciphertext: mediaSealedCache,
@@ -606,8 +610,6 @@ void main() async {
   final restoreHold = RestoreHold(stopRealtime: realtimeService.disconnect);
   restoreHold.run(albumCleanup.drain);
 
-  final interactionStore =
-      await InteractionStore.open(cacheRootKey: cacheRootKey);
   final interactions = wireInteractions(
     api: HttpInteractionApi(apiClient),
     store: interactionStore,
