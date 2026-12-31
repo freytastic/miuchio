@@ -103,5 +103,6 @@ void main() {
     expect(e.at, at);
     expect(e.count, 3);
     expect(e.exact, isTrue);
+    expect(await times.photo(record), at);
   });
 }

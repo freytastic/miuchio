@@ -15,6 +15,7 @@ import 'package:miuchio/data/storage/media_catalog.dart';
 import 'package:miuchio/data/storage/name_cache.dart';
 import 'package:miuchio/data/storage/safety_store.dart';
 import 'package:miuchio/domain/account/leave_choice.dart';
+import 'package:miuchio/domain/activity/activity_times.dart';
 import 'package:miuchio/domain/interactions/interactions.dart';
 import 'package:miuchio/domain/interactions/photo_thread.dart';
 import 'package:miuchio/domain/upload/upload_ports.dart';
@@ -729,6 +730,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
         talk: _talk(),
         startComments: comments,
         hasLeft: _hasLeft,
+        timeOf: context.read<ActivityTimes?>()?.photo,
         cache: context.read<MediaCacheManager>(),
         nameOf: _uploaderName,
         faceOf: (token, size) => _face(token, _uploaderName(token), size),
