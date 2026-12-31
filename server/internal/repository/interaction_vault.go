@@ -107,7 +107,8 @@ type rowQuerier interface {
 func hasInteractionData(ctx context.Context, q rowQuerier) (bool, error) {
 	var ok bool
 	err := q.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM interactions) OR EXISTS (SELECT 1 FROM interaction_quarantine)`,
+		`SELECT EXISTS (SELECT 1 FROM interactions) OR EXISTS (SELECT 1 FROM interaction_quarantine)
+		     OR EXISTS (SELECT 1 FROM push_registrations)`,
 	).Scan(&ok)
 	return ok, err
 }
