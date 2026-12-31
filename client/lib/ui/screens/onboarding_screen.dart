@@ -535,7 +535,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   child: AnimatedOpacity(
                     opacity: onIntro && !keyboardOpen ? 1 : 0,
                     duration: Warm.quick,
-                    child: Text('End-to-end encrypted · Beta 1.0',
+                    child: Text('End-to-end encrypted · Beta v3',
                         textAlign: TextAlign.center, style: Warm.footMark),
                   ),
                 ),
