@@ -20,15 +20,22 @@ const _easeIn = Cubic(0.42, 0, 1, 1);
 const _fold = Duration(milliseconds: 230);
 const _foldCurve = Cubic(0.22, 0.82, 0.3, 1);
 
-// One page by day with one row per album. Security history trades places
-// with it in the same spot
+// One page by day with one row per person and thing: their face, what they
+// did, the photo. Security history trades places with it in the same spot
 class ActivityScreen extends StatefulWidget {
   final ActivityFeed store;
   final ActivityNames names;
   final ActivityShelf shelf;
   final Future<void> Function()? refresh;
+  // What the server may still add. Nothing is called empty before it is done
+  final Future<void> Function()? catchUp;
   final ActivityThumb? thumb;
+  // The cover a row is about, null once another one took its place
+  final Widget? Function(CoverChanged e)? cover;
   final void Function(String albumId)? onOpenAlbum;
+  // The exact photo a heart or comment is on
+  final void Function(InteractionEvent event)? onOpenTalk;
+  final Future<String?> Function(PhotoCommented event)? quote;
   // Only persisted verification resolves the alerted key
   final Future<void> Function(SafetyNumberChanged event)? onCompare;
   // True once the owner deleted or kept the photo, asked about by every
@@ -45,8 +52,12 @@ class ActivityScreen extends StatefulWidget {
     required this.names,
     required this.shelf,
     this.refresh,
+    this.catchUp,
     this.thumb,
+    this.cover,
     this.onOpenAlbum,
+    this.onOpenTalk,
+    this.quote,
     this.onCompare,
     this.onRemoval,
     this.onUnreadChanged,
@@ -140,17 +151,23 @@ class _ActivityScreenState extends State<ActivityScreen>
     }
     if (!mounted) return;
     await _reread();
-    if (mounted) widget.onUnreadChanged?.call(_rows.any((r) => !r.seen));
+    try {
+      await widget.catchUp?.call();
+    } catch (_) {
+      // What is stored is all there is for now
+    }
+    if (!mounted) return;
+    await _reread();
+    if (!mounted) return;
+    setState(() => _loading = false);
+    widget.onUnreadChanged?.call(_rows.any((r) => !r.seen));
   }
 
   Future<void> _reread() async {
     final ticket = ++_reads;
     final rows = await widget.store.read();
     if (!mounted || ticket != _reads) return;
-    setState(() {
-      _rows = rows;
-      _loading = false;
-    });
+    setState(() => _rows = rows);
   }
 
   Future<void> _compare(SafetyNumberChanged e) async {
@@ -174,6 +191,10 @@ class _ActivityScreenState extends State<ActivityScreen>
   }
 
   void _go(ActivityEvent e) {
+    if (e is InteractionEvent) {
+      widget.onOpenTalk?.call(e);
+      return;
+    }
     if (e is SafetyNumberChanged && !e.verified) {
       unawaited(_compare(e));
       return;
@@ -199,6 +220,8 @@ class _ActivityScreenState extends State<ActivityScreen>
             names: widget.names,
             shelf: widget.shelf,
             thumb: widget.thumb,
+            cover: widget.cover,
+            quote: widget.quote,
             onGo: _go,
             onCompare: (e) => unawaited(_compare(e)),
             onRemoval: (e, delete) => unawaited(_answer(e, delete)),
@@ -363,6 +386,8 @@ class _Pane extends StatelessWidget {
   final ActivityNames names;
   final ActivityShelf shelf;
   final ActivityThumb? thumb;
+  final Widget? Function(CoverChanged e)? cover;
+  final Future<String?> Function(PhotoCommented event)? quote;
   final void Function(ActivityEvent e) onGo;
   final void Function(SafetyNumberChanged e) onCompare;
   final void Function(List<RemovalRequested> group, bool delete) onRemoval;
@@ -379,6 +404,8 @@ class _Pane extends StatelessWidget {
     required this.names,
     required this.shelf,
     required this.thumb,
+    required this.cover,
+    required this.quote,
     required this.onGo,
     required this.onCompare,
     required this.onRemoval,
@@ -417,15 +444,13 @@ class _Pane extends StatelessWidget {
             ],
             (r) => _photoKey(r.event as RemovalRequested),
           ).map((g) => g.$2).toList();
-    final rest = [
-      for (final r in rows)
-        if (!alarms.contains(r) &&
-            r.event is! RemovalRequested &&
-            (security
-                ? r.event.lane == ActivityLane.security
-                : r.event is! SafetyNumberChanged))
-          r
-    ];
+    final rest = security
+        ? [
+            for (final r in rows)
+              if (!alarms.contains(r) && r.event.lane == ActivityLane.security)
+                r
+          ]
+        : _timeline();
     final days = _groupBy(rest, (r) => dayLabel(r.event.at));
 
     return CustomScrollView(
@@ -481,10 +506,10 @@ class _Pane extends StatelessWidget {
                 ],
               ),
             ),
-            for (var d = 0; d < days.length; d++)
+            for (final (day, of) in days)
               security
-                  ? _securityDay(days[d].$1, days[d].$2, d == 0)
-                  : _timelineDay(context, days[d].$1, days[d].$2, d == 0),
+                  ? _securityDay(day, of)
+                  : _timelineDay(context, day, of),
             if (!loading &&
                 rest.isEmpty &&
                 alarms.isEmpty &&
@@ -498,126 +523,161 @@ class _Pane extends StatelessWidget {
     );
   }
 
-  Widget _securityDay(String day, List<StoredActivity> of, bool first) {
-    final head = Padding(
-      padding: EdgeInsets.only(top: first ? 24 : 19, bottom: 4),
-      child: Text(day, style: Warm.acSecurityDay),
-    );
-    return Container(
-      margin: EdgeInsets.only(top: first ? 0 : 9),
-      decoration: first
-          ? null
-          : const BoxDecoration(
-              border: Border(
-                  top: BorderSide(color: Color(0x1A3B281E), width: 0.6))),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          head,
-          for (final r in of) _seen([r], _item(r.event)),
-        ],
-      ),
-    );
+  // An album not yet opened shows only that you were invited, once
+  List<StoredActivity> _timeline() {
+    final open = [
+      for (final r in rows)
+        if (r.event is! RemovalRequested && r.event is! SafetyNumberChanged) r
+    ];
+    final invited = <String, StoredActivity>{};
+    for (final r in open) {
+      final album = r.event.albumId;
+      if (shelf(album) != true) continue;
+      final held = invited[album]?.event;
+      if (held == null || held is! InvitedToAlbum && r.event is InvitedToAlbum) {
+        invited[album] = r;
+      }
+    }
+    return [
+      for (final r in open)
+        if (switch (shelf(r.event.albumId)) {
+          true => identical(invited[r.event.albumId], r),
+          false => true,
+          // Nothing to open, and the photo it was about is gone
+          null => r.event is! InteractionEvent,
+        })
+          r
+    ];
   }
 
-  Widget _timelineDay(
-      BuildContext context, String day, List<StoredActivity> of, bool first) {
-    final narrow = MediaQuery.sizeOf(context).width <= 360;
-    return Padding(
-      padding: EdgeInsets.only(top: first ? 33 : 23),
-      child: Column(
+  Widget _securityDay(String day, List<StoredActivity> of) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.only(bottom: 6),
-            child: Row(children: [
-              Text(day, style: Warm.acDay),
-              const SizedBox(width: 14),
-              const Expanded(
-                child: SizedBox(
-                    height: 1, child: ColoredBox(color: Color(0x143B281E))),
-              ),
-            ]),
+            padding: const EdgeInsets.only(top: 24, bottom: 4),
+            child: Text(day, style: Warm.acSecurityDay),
           ),
-          for (final (albumId, list) in _groupBy(of, (r) => r.event.albumId))
-            // An album not yet opened shows only that you were invited, so
-            // only the invitation counts as read
-            _seen(
-                shelf(albumId) == true
-                    ? [
-                        for (final r in list)
-                          if (r.event is InvitedToAlbum) r
-                      ]
-                    : list, () {
-              final gated = shelf(albumId);
-              if (gated == null) return _item(list.first.event);
-              final photos = [
-                for (final r in list)
-                  if (r.event case final PhotosAdded p) p
-              ];
-              final pending = [
-                for (final r in list)
-                  if (r.event case MemberLeft(rotationPending: true)) r.event
-              ];
-              return ActivityPress(
-                label: names.albumTitle(albumId),
-                onTap: () => onGo(list.first.event),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 74),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 15),
-                    child: Row(children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(names.albumTitle(albumId),
-                                style: _albumStyle(context)),
-                            const SizedBox(height: 5),
-                            Text(
-                              gated
-                                  ? ActivityCopy.invitation
-                                  : list
-                                      .map((r) => saidFor(r.event, names))
-                                      .join(' · '),
-                              style: _saidStyle(context),
-                            ),
-                            for (final e in pending) ...[
-                              const SizedBox(height: 5),
-                              Text(lineFor(e, names).aside ?? '',
-                                  style: _saidStyle(context)),
-                            ],
-                          ],
-                        ),
-                      ),
-                      SizedBox(width: narrow ? 9 : 14),
-                      if (gated)
-                        const ActivityPill(ActivityCopy.review, large: true)
-                      else if (photos.isNotEmpty)
-                        ActivityShots(
-                          previews: [for (final p in photos) ...p.previews],
-                          total: photos.fold(0, (n, p) => n + p.count),
-                          thumb: thumb,
-                        ),
-                    ]),
-                  ),
-                ),
-              );
-            }()),
+          for (final r in of) _seen([r], _item(r.event)),
         ],
+      );
+
+  Widget _timelineDay(
+          BuildContext context, String day, List<StoredActivity> of) =>
+      Padding(
+        padding: const EdgeInsets.only(top: 30),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Text(day, style: Warm.acDay),
+            ),
+            for (final (key, list) in _groupBy(of, (r) => rowKey(r.event)))
+              KeyedSubtree(
+                key: ValueKey(key),
+                child: shelf(list.first.event.albumId) == true
+                    ? _invitation(context, list.first)
+                    : _seen(list, _line(context, [for (final r in list) r.event])),
+              ),
+          ],
+        ),
+      );
+
+  // Only the invitation itself counts as read
+  Widget _invitation(BuildContext context, StoredActivity r) {
+    final e = r.event;
+    final by = names.inviter(e.albumId);
+    return _seen(
+      [if (e is InvitedToAlbum) r],
+      ActivityLine(
+        face: by == null
+            ? const ActivityFace(
+                glyph: Icons.photo_album_outlined, size: lineFace)
+            : ActivityFace(
+                albumId: e.albumId,
+                token: by.token,
+                name: by.name,
+                size: lineFace),
+        said: invitationTo(e.albumId, names),
+        when: e is InvitedToAlbum ? whenFor(context, e) : null,
+        tail: const ActivityPill(ActivityCopy.review, large: true),
+        onTap: () => onGo(e),
       ),
     );
   }
 
-  static TextStyle _albumStyle(BuildContext context) =>
-      MediaQuery.sizeOf(context).width <= 365
-          ? Warm.acAlbum.copyWith(fontSize: 15)
-          : Warm.acAlbum;
+  Widget _line(BuildContext context, List<ActivityEvent> group) {
+    final e = group.first;
+    final live = shelf(e.albumId) != null;
+    final read = quote;
+    return ActivityLine(
+      face: _faces(group),
+      said: sentenceFor(group, names),
+      when: whenFor(context, e),
+      quote: e is PhotoCommented && read != null
+          ? ActivityQuote(key: ValueKey(e.id), load: () => read(e))
+          : null,
+      small: switch (e) {
+        MemberLeft(rotationPending: true) => lineFor(e, names).aside,
+        RemovedFromAlbum() => removedNote,
+        _ => null,
+      },
+      tail: live ? _tile(group) : null,
+      onTap: live ? () => onGo(e) : null,
+    );
+  }
 
-  static TextStyle _saidStyle(BuildContext context) =>
-      MediaQuery.sizeOf(context).width <= 365
-          ? Warm.acSaid.copyWith(fontSize: 12.5)
-          : Warm.acSaid;
+  Widget _faces(List<ActivityEvent> group) {
+    final people = heartedBy(group);
+    if (people.length < 2) return _lineFace(group.first);
+    ActivityFace small(InteractionEvent e, {bool ring = false}) => ActivityFace(
+          albumId: e.albumId,
+          token: e.author,
+          name: names.author(e),
+          size: ActivityPair.size,
+          style: Warm.acFace.copyWith(fontSize: 10.5),
+          ring: ring,
+        );
+    return ActivityPair(
+        behind: small(people[0]), front: small(people[1], ring: true));
+  }
+
+  ActivityFace _lineFace(ActivityEvent e) {
+    final token = e is InteractionEvent ? e.author : _personToken(e);
+    return ActivityFace(
+      albumId: e.albumId,
+      token: token,
+      name: e is InteractionEvent
+          ? names.author(e)
+          : token == null
+              ? null
+              : names.memberName(e.albumId, token),
+      glyph: token == null ? _glyph(e) : null,
+      size: lineFace,
+    );
+  }
+
+  Widget? _tile(List<ActivityEvent> group) {
+    final e = group.first;
+    if (e is CoverChanged) {
+      final image = cover?.call(e);
+      return image == null ? null : ActivityTile(photo: image);
+    }
+    final show = thumb;
+    final photos = [
+      for (final e in group)
+        if (e is PhotosAdded) ...e.previews
+    ];
+    final front = e is InteractionEvent ? e.record : photos.firstOrNull;
+    if (front == null) return null;
+    return ActivityTile(
+      photo: show?.call(front) ?? const SizedBox.expand(),
+      under: photos.length < 2
+          ? null
+          : show?.call(photos[1]) ?? const SizedBox.expand(),
+      heart: e is PhotoHearted,
+    );
+  }
 
   Widget _item(ActivityEvent e) {
     final gated = shelf(e.albumId);
@@ -641,18 +701,10 @@ class _Pane extends StatelessWidget {
         onTap: onShelf ? () => onGo(e) : null,
       );
     }
-    final previews = e is PhotosAdded && onShelf && gated == false
-        ? ActivityShots(
-            previews: e.previews,
-            total: math.max(e.count, e.previews.length),
-            thumb: thumb,
-          )
-        : null;
     return ActivityItem(
       line: lineFor(e, names),
       face: _face(e),
       note: e is RemovedFromAlbum ? removedNote : null,
-      shots: previews,
       onTap: onShelf ? () => onGo(e) : null,
     );
   }
@@ -664,7 +716,7 @@ class _Pane extends StatelessWidget {
       name: token == null ? null : names.memberName(e.albumId, token),
       token: token,
       glyph: token == null ? _glyph(e) : null,
-      mark: token != null && e is! PhotosAdded ? _mark(e) : null,
+      mark: token == null ? null : _mark(e),
       markWarn: e is SafetyNumberChanged && !e.verified,
     );
   }

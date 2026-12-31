@@ -366,20 +366,17 @@ abstract class Warm {
   static TextStyle get acSwitch =>
       _t(13, 520, letterSpacing: -0.13, color: const Color(0xFF65594F));
   static TextStyle get acDay =>
-      _t(13, 540, letterSpacing: -0.13, color: acMutedInk);
+      _t(13, 580, letterSpacing: -0.1, color: acMutedInk);
   static TextStyle get acSecurityDay =>
       _t(13, 580, letterSpacing: -0.1, color: const Color(0xFF81786E));
-  static TextStyle get acAlbum =>
-      _t(16, 590, letterSpacing: -0.38, height: 1.3);
-  static TextStyle get acSaid =>
-      _t(13, 400, letterSpacing: -0.12, height: 1.4, color: acMutedInk);
   static TextStyle get acLine =>
       _t(14.5, 430, letterSpacing: -0.2, height: 1.38);
   static TextStyle get acLead =>
       _t(14.5, 620, letterSpacing: -0.2, height: 1.38);
   static TextStyle get acMuted =>
       _t(13, 400, letterSpacing: -0.1, height: 1.4, color: acMutedInk);
-  static TextStyle get acReview => _t(13, 580, color: cta);
+  static TextStyle get acReview =>
+      _t(13, 580, letterSpacing: -0.25, height: 15 / 13, color: cta);
   static TextStyle get acPill =>
       _t(12.5, 590, height: 1.35, color: const Color(0xFF4C3828));
   static TextStyle get acAlarmWho =>
@@ -390,12 +387,13 @@ abstract class Warm {
       letterSpacing: -0.07, height: 1.45, color: const Color(0xFF5C493D));
   static TextStyle get acAction => _t(13, 590, color: ctaInk);
   static TextStyle get acFace => _t(12.5, 640, color: const Color(0xA81C1917));
-  static TextStyle get acMore => _t(13, 620,
-      letterSpacing: -0.2,
-      color: const Color(0xFFFFFFFF),
-      features: const [FontFeature.tabularFigures()]);
   static TextStyle get acBtnQuiet => _t(13.5, 560, color: inkSoft);
   static TextStyle get acCardBody => _t(13, 400, color: inkSoft, height: 1.5);
+
+  static TextStyle get acTalkQuote => _t(14, 400,
+      letterSpacing: -0.15, height: 1.4, color: const Color(0xFF5D534A));
+  static TextStyle get acTime =>
+      _t(12.5, 430, letterSpacing: -0.2, height: 1.38, color: acMutedInk);
 
   static TextStyle get sectionLabel =>
       _t(10, 600, letterSpacing: 0.85, color: inkFaint);
