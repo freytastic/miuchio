@@ -58,3 +58,51 @@ func TestRevokeMember_RemovalFollowsTheTargetsSetting(t *testing.T) {
 		}
 	}
 }
+
+func TestListMembers_NamesOnlyPeopleStillHere(t *testing.T) {
+	env := newSummaryEnv(t)
+	ctx := context.Background()
+	owner, joiner := env.seedUser(t), env.seedUser(t)
+	album, admin, err := env.repo.CreateWithAdmin(ctx, []byte("names"), owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = env.pool.Exec(ctx, `DELETE FROM albums WHERE id = $1`, album.ID)
+	})
+	member, err := env.repo.AddMember(ctx, album.ID, joiner, "member")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, token := range [][]byte{admin, member} {
+		if err := env.repo.UpdateMemberNameCT(ctx, album.ID, token, []byte("sealed")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	named := func() (here, gone int) {
+		t.Helper()
+		list, err := env.repo.ListMembers(ctx, album.ID)
+		if err != nil || len(list) != 2 {
+			t.Fatalf("%d members, %v", len(list), err)
+		}
+		for _, m := range list {
+			switch {
+			case m.Profile.NameCT == nil:
+			case m.Revoked:
+				gone++
+			default:
+				here++
+			}
+		}
+		return here, gone
+	}
+	if here, gone := named(); here != 2 || gone != 0 {
+		t.Fatalf("before leaving: %d, %d", here, gone)
+	}
+	if _, err := env.repo.RevokeMemberTx(ctx, album.ID, member, member, repository.KeepMedia); err != nil {
+		t.Fatal(err)
+	}
+	if here, gone := named(); here != 1 || gone != 0 {
+		t.Fatalf("after leaving: %d here, %d gone still named", here, gone)
+	}
+}

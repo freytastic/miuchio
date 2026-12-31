@@ -425,7 +425,8 @@ func (r *AlbumRepository) ListMembers(ctx context.Context, albumID uuid.UUID) ([
 			am.acked_joins = am.joins,
 			ami.joined_at,
 			ami.user_id_enc,
-			am.name_ct,
+			-- Someone who left is shown without a name, so it is not served
+			CASE WHEN am.revoked_at IS NULL THEN am.name_ct END,
 			av.avatar_id, av.blob_size, av.blob_sha256, av.key_ct
 		FROM album_members am
 		JOIN album_member_identities ami ON ami.member_token = am.member_token
@@ -687,6 +688,10 @@ func (r *AlbumRepository) revokeLocked(ctx context.Context, tx pgx.Tx, d Departu
 		deleteInteractions = *d.DeleteInteractions
 	}
 	deleteInteractions = deleteInteractions || d.RemoveAllInteractions
+	through := generation
+	if saved.deletingAccount {
+		through = everyGeneration
+	}
 	if deleteMedia {
 		if out.Media, err = removeMedia(ctx, tx,
 			`DELETE FROM media WHERE album_id = $1 AND uploader_token = $2
@@ -696,7 +701,7 @@ func (r *AlbumRepository) revokeLocked(ctx context.Context, tx pgx.Tx, d Departu
 		}
 	}
 	if deleteInteractions {
-		if err := eraseAuthor(ctx, tx, albumID, targetToken, generation); err != nil {
+		if err := eraseAuthor(ctx, tx, albumID, targetToken, through); err != nil {
 			return Revocation{}, err
 		}
 	}
@@ -708,9 +713,11 @@ func (r *AlbumRepository) revokeLocked(ctx context.Context, tx pgx.Tx, d Departu
 	return out, nil
 }
 
-type savedChoices struct{ deleteMedia, deleteInteractions bool }
+type savedChoices struct{ deleteMedia, deleteInteractions, deletingAccount bool }
 
-// An unreadable link or a deleted account keeps everything
+// What an account being deleted chose outranks its leave setting, since the
+// deletion job no longer touches an album it was removed from. An unreadable
+// link or a deleted account keeps everything
 func (r *AlbumRepository) savedChoices(ctx context.Context, tx pgx.Tx, memberToken []byte) (savedChoices, error) {
 	var out savedChoices
 	var sealed []byte
@@ -729,8 +736,12 @@ func (r *AlbumRepository) savedChoices(ctx context.Context, tx pgx.Tx, memberTok
 		return out, nil
 	}
 	err = tx.QueryRow(ctx,
-		`SELECT delete_media_on_leave, delete_interactions_on_leave FROM users WHERE id = $1`, userID,
-	).Scan(&out.deleteMedia, &out.deleteInteractions)
+		`SELECT COALESCE(d.delete_media, u.delete_media_on_leave),
+		        COALESCE(d.delete_interactions, u.delete_interactions_on_leave),
+		        d.user_id IS NOT NULL
+		 FROM users u LEFT JOIN account_deletions d ON d.user_id = u.id
+		 WHERE u.id = $1`, userID,
+	).Scan(&out.deleteMedia, &out.deleteInteractions, &out.deletingAccount)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, nil
 	}

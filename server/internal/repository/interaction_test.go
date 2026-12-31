@@ -11,6 +11,7 @@ import (
 	"github.com/freytastic/miuchio/internal/e2ee/authority"
 	"github.com/freytastic/miuchio/internal/interactionkey"
 	"github.com/freytastic/miuchio/internal/repository"
+	"github.com/freytastic/miuchio/internal/userlink"
 	"github.com/google/uuid"
 )
 
@@ -546,6 +547,57 @@ func TestAccountDeletion_KeepsWhatWasChosen(t *testing.T) {
 		}
 		if n := e.count(t, `SELECT count(*) FROM users WHERE id = $1`, e.user); n != 0 {
 			t.Errorf("%+v: the account survived", choices)
+		}
+	}
+}
+
+// The job finds them gone already, so the removal has to follow what they chose
+func TestAccountDeletion_RemovedByTheOwnerBeforeTheJob(t *testing.T) {
+	linker, err := userlink.New(bytes.Repeat([]byte{0x42}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, keep := range []bool{false, true} {
+		e := newInteractionEnv(t)
+		ctx := context.Background()
+		theirs, others := e.photoOf(t, e.member), e.photoOf(t, e.admin)
+		earlier := e.add(t, others, e.member, e.joiner)
+		e.rejoin(t, e.member)
+		later := e.add(t, others, e.member, e.joiner)
+
+		// The leave setting says the opposite of the deletion
+		if err := repository.NewUserRepository(e.pool).SetLeavePreferences(ctx, e.joiner,
+			repository.LeavePreferences{DeleteMedia: &keep, DeleteInteractions: &keep}); err != nil {
+			t.Fatal(err)
+		}
+		receipt := make([]byte, 32)
+		_, _ = rand.Read(receipt)
+		t.Cleanup(func() {
+			_, _ = e.pool.Exec(ctx, `DELETE FROM account_deletion_receipts WHERE receipt_hash = $1`, receipt)
+		})
+		deletions := repository.NewAccountDeletionRepository(e.pool, linker)
+		if err := deletions.Accept(ctx, e.joiner, nil,
+			repository.DeletionChoices{KeepMedia: keep, KeepInteractions: keep}, receipt); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.repo.RevokeMemberTx(ctx, e.album, e.admin, e.member, repository.PreferredMedia); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := deletions.RemoveMembership(ctx, e.joiner, e.album); err != nil {
+			t.Fatal(err)
+		}
+
+		var left int
+		if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM media WHERE id = $1`, theirs).Scan(&left); err != nil {
+			t.Fatal(err)
+		}
+		if (left == 1) != keep {
+			t.Errorf("keep=%v: %d of their photos left", keep, left)
+		}
+		if keep {
+			e.wantLive(t, earlier, later)
+		} else {
+			e.wantLive(t)
 		}
 	}
 }
