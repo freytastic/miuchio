@@ -80,6 +80,8 @@ The server is configured with environment variables. `.env.example` lists the on
 | `MIUCHIO_USER_LINK_KEY` | Keys the encrypted link between accounts and album memberships. Required outside dev |
 | `MIUCHIO_INTERACTION_KEY` | Hides which photo and person a comment or heart belongs to in the database, base64 of exactly 32 bytes. They stay off without it |
 | `INTERACTION_WRITES` | `on` accepts new comments and hearts. `on` by default in dev and `off` elsewhere. Reading and deleting work either way |
+| `FCM_SERVICE_ACCOUNT` | Sends alerts to Android phones through Firebase, the base64 of a service account key file (`base64 -w0 key.json`). Off when empty. Alerts also need `MIUCHIO_INTERACTION_KEY`, which seals each phone's address in the database |
+| `PUSH_DELIVERY` | `off` stops sending alerts without signing any phone off. `on` by default |
 | `S3_ENDPOINT`, `S3_PUBLIC_ENDPOINT` | Storage address for the server, and the one used in links handed to phones. The second is optional when phones can reach the first |
 | `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET`, `S3_REGION`, `USE_PATH_STYLE` | Storage credentials and options |
 | `USER_STORAGE_QUOTA_MB`, `TOTAL_STORAGE_LIMIT_GB` | Upload limits per account and for the whole server, 1536 MB and 100 GB by default. `0` turns one off |

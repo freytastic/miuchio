@@ -44,10 +44,13 @@ import 'package:miuchio/data/api/interaction_api.dart';
 import 'package:miuchio/data/api/invite_json_client.dart';
 import 'package:miuchio/data/api/media_api.dart';
 import 'package:miuchio/data/api/prekey_json_client.dart';
+import 'package:miuchio/data/api/push_api.dart';
 import 'package:miuchio/data/api/realtime_service.dart';
+import 'package:miuchio/data/native/alert_phone.dart';
 import 'package:miuchio/data/native/image_transcoder.dart';
 import 'package:miuchio/data/storage/account_owner.dart';
 import 'package:miuchio/data/storage/activity_store.dart';
+import 'package:miuchio/data/storage/alert_choices.dart';
 import 'package:miuchio/data/storage/avatar_cache.dart';
 import 'package:miuchio/data/storage/backup_state.dart';
 import 'package:miuchio/data/storage/restore_marker.dart';
@@ -80,8 +83,10 @@ import 'package:miuchio/domain/activity/activity_event.dart';
 import 'package:miuchio/domain/activity/activity_recorder.dart';
 import 'package:miuchio/domain/activity/activity_sync.dart';
 import 'package:miuchio/domain/activity/activity_times.dart';
+import 'package:miuchio/domain/alerts/alerts.dart';
 import 'package:miuchio/domain/interactions/interactions.dart';
 import 'package:miuchio/domain/activity/trust_alarm.dart';
+import 'package:miuchio/domain/albums/acceptance_report.dart';
 import 'package:miuchio/domain/albums/album_cleanup.dart';
 import 'package:miuchio/domain/albums/cover_setter.dart';
 import 'package:miuchio/domain/avatar/avatar_publisher.dart';
@@ -167,6 +172,14 @@ void main() async {
   }
   // Every request names the build, so this comes before any of them
   await UpdateGate.load();
+  final prefs = await SharedPreferences.getInstance();
+  final pushApi = PushApi(apiClient);
+  final alerts = Alerts(
+    phone: const NativeAlertPhone(),
+    server: pushApi,
+    choices: AlertChoicesPrefs(prefs),
+  );
+  unawaited(alerts.look());
   final labelMap = IdentityLabelMap();
   await labelMap.load();
   final prekeyApi = HttpPrekeyApi(ApiClientPrekeyJsonClient(apiClient));
@@ -632,14 +645,23 @@ void main() async {
         for (final a in appState.albums)
           if (a.interactionGeneration case final generation?) a.id: generation,
       });
+  final acceptance = AcceptanceReport(
+    albums: () => appState.albums,
+    accepted: safetyStore.accepted,
+    send: pushApi.acceptAlbum,
+  );
   // Use the same listing for activity and deletion reconciliation
   appState.attachListingApplied(() {
+    unawaited(acceptance.run());
     unawaited(activitySync.listed());
     unawaited(avatarPublisher.sync());
     unawaited(checkInteractions());
   });
   // An album that was just accepted may be read from now on
-  safetyStore.addListener(() => unawaited(checkInteractions()));
+  safetyStore.addListener(() {
+    unawaited(checkInteractions());
+    unawaited(acceptance.run());
+  });
 
   final realtimeRouter = RealtimeRouter(
     identity: identityService,
@@ -756,6 +778,7 @@ void main() async {
   final terminalWipe = TerminalWipe(
     steps: [
       (name: 'network', run: () async => ApiClient.terminate()),
+      (name: 'alerts', run: alerts.stop),
       (name: 'backup', run: backupWriter.stop),
       (name: 'realtime', run: realtimeService.terminate),
       (name: 'uploads', run: uploadQueue.shutdown),
@@ -801,10 +824,7 @@ void main() async {
       (name: 'labels', run: labelMap.clearAll),
       (name: 'keystore', run: secureKeyStore.wipeAll),
       (name: 'secure storage', run: () => appSecureStorage.deleteAll()),
-      (
-        name: 'preferences',
-        run: () async => (await SharedPreferences.getInstance()).clear()
-      ),
+      (name: 'preferences', run: prefs.clear),
       (
         name: 'support dir',
         run: () async => emptyDir(await getApplicationSupportDirectory())
@@ -845,14 +865,14 @@ void main() async {
     restoreHold.run(adminHandover.resume);
     restoreHold.run(realtimeRouter.catchUpAfterReconnect);
     restoreHold.run(appState.refreshSummaryOnReturn);
+    unawaited(alerts.check(again: true));
     interactions.reconnected();
   });
 
   final resumeMoved = await SessionMovedMark.isSet();
 
   // Load before the first frame to avoid a visible layout jump
-  final shelfView =
-      await ShelfViewPreference.load(await SharedPreferences.getInstance());
+  final shelfView = await ShelfViewPreference.load(prefs);
 
   runApp(
     MultiProvider(
@@ -896,10 +916,12 @@ void main() async {
         Provider<ActivityFeed>.value(value: activityStore),
         Provider<ActivityStore>.value(value: activityStore),
         Provider<ActivitySync>.value(value: activitySync),
+        Provider<ActivityTimes>.value(value: activityTimes),
         Provider<Interactions>.value(value: interactions),
         ChangeNotifierProvider<ShelfViewPreference>.value(value: shelfView),
         Provider<TerminalWipe>.value(value: terminalWipe),
         Provider<AccountOwnerStore>.value(value: accountOwner),
+        Provider<Alerts>.value(value: alerts),
         Provider<BackupWriter>.value(value: backupWriter),
         Provider<BackupRestorer>.value(value: backupRestorer),
         Provider<ProfileRecovery>.value(value: profileRecovery),
@@ -912,6 +934,7 @@ void main() async {
           interactions.resumed();
           if (appState.userId != null) {
             restoreHold.run(appState.refreshSummaryOnReturn);
+            unawaited(alerts.check());
           }
         },
         resumeDeletion: pendingDeletion == null ? null : accountDeletion,

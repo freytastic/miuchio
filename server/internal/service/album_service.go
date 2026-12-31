@@ -28,6 +28,7 @@ type AlbumStore interface {
 	ListMembers(ctx context.Context, albumID uuid.UUID) ([]model.MemberWithProfile, error)
 	UpdateName(ctx context.Context, albumID uuid.UUID, callerToken, nameCT []byte) error
 	UpdateMemberNameCT(ctx context.Context, albumID uuid.UUID, memberToken, nameCT []byte) error
+	AcceptAlbum(ctx context.Context, albumID uuid.UUID, memberToken []byte, generation int) error
 	// Deletes under the album lock, re checking the caller is the active admin
 	DeleteAlbumTx(ctx context.Context, albumID uuid.UUID, callerToken []byte) (repository.AlbumRemoval, error)
 
@@ -212,6 +213,10 @@ func (s *AlbumService) UpdateMemberNameCT(ctx context.Context, albumID uuid.UUID
 		return errors.New("name_ct is required")
 	}
 	return s.albumRepo.UpdateMemberNameCT(ctx, albumID, memberToken, nameCT)
+}
+
+func (s *AlbumService) AcceptAlbum(ctx context.Context, albumID uuid.UUID, memberToken []byte, generation int) error {
+	return s.albumRepo.AcceptAlbum(ctx, albumID, memberToken, generation)
 }
 
 // Every check that matters runs under the album lock in the repository

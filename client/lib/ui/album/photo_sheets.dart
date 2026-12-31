@@ -7,6 +7,7 @@ import 'package:miuchio/ui/widgets/warm_button.dart';
 
 import 'album_copy.dart';
 import 'album_stats.dart';
+import 'photo_times.dart';
 import 'safety_copy.dart';
 
 Future<T?> _paperSheet<T>(BuildContext context, WidgetBuilder builder,
@@ -126,8 +127,8 @@ Future<void> showPhotoDetails(
   required bool mine,
   required String album,
   required String position,
+  required PhotoTimes times,
   VoidCallback? onAsk,
-  DateTime? now,
 }) =>
     _paperSheet<void>(
       context,
@@ -138,11 +139,42 @@ Future<void> showPhotoDetails(
         mine: mine,
         album: album,
         position: position,
+        times: times,
         onAsk: onAsk,
-        now: now,
       ),
       background: Colors.transparent,
     );
+
+const _months = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+const _weekdays = [
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+  'Sunday',
+];
+
+String formatFullDay(DateTime at) {
+  final local = at.toLocal();
+  return '${_weekdays[local.weekday - 1]}, '
+      '${local.day} ${_months[local.month - 1]} ${local.year}';
+}
 
 String formatPhotoDay(DateTime at, {DateTime? now}) {
   // Server times parse as UTC, so a late night upload read in UTC days
@@ -154,24 +186,10 @@ String formatPhotoDay(DateTime at, {DateTime? now}) {
       .inDays;
   if (days == 0) return 'Today';
   if (days == 1) return 'Yesterday';
-  const months = [
-    'January',
-    'February',
-    'March',
-    'April',
-    'May',
-    'June',
-    'July',
-    'August',
-    'September',
-    'October',
-    'November',
-    'December',
-  ];
   if (days < 365 && local.year == today.year) {
-    return '${local.day} ${months[local.month - 1]}';
+    return '${local.day} ${_months[local.month - 1]}';
   }
-  return '${local.day} ${months[local.month - 1]} ${local.year}';
+  return '${local.day} ${_months[local.month - 1]} ${local.year}';
 }
 
 class _Grab extends StatelessWidget {
@@ -267,8 +285,8 @@ class _DetailsSheet extends StatelessWidget {
   final bool mine;
   final String album;
   final String position;
+  final PhotoTimes times;
   final VoidCallback? onAsk;
-  final DateTime? now;
 
   const _DetailsSheet({
     required this.record,
@@ -277,8 +295,8 @@ class _DetailsSheet extends StatelessWidget {
     required this.mine,
     required this.album,
     required this.position,
+    required this.times,
     this.onAsk,
-    this.now,
   });
 
   static String formatOf(MediaRecord record) {
@@ -334,10 +352,13 @@ class _DetailsSheet extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(height: 1),
-                        Text(
-                          formatPhotoDay(record.createdAt, now: now),
-                          style: const TextStyle(
-                              fontSize: 13, color: Warm.glassInkSoft),
+                        ListenableBuilder(
+                          listenable: times,
+                          builder: (context, _) => Text(
+                            times.full(context, record),
+                            style: const TextStyle(
+                                fontSize: 13, color: Warm.glassInkSoft),
+                          ),
                         ),
                       ],
                     ),

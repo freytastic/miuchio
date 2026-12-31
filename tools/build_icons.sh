@@ -28,6 +28,7 @@ rounded() {
     -compose DstIn -composite "$2"
 }
 
+sed 's/viewBox="-25 -25 150 150"/viewBox="15.5 14.5 72 72"/' "$brand/icon-monochrome.svg" > "$tmp/alert.svg"
 for d in mdpi:1 hdpi:1.5 xhdpi:2 xxhdpi:3 xxxhdpi:4; do
   dir="$res/mipmap-${d%%:*}"
   scale="${d##*:}"
@@ -36,6 +37,11 @@ for d in mdpi:1 hdpi:1.5 xhdpi:2 xxhdpi:3 xxxhdpi:4; do
   fg="$(awk "BEGIN{print int(108 * $scale)}")"
   png "$brand/icon-foreground.svg" "$fg" "$dir/ic_launcher_foreground.png"
   png "$brand/icon-monochrome.svg" "$fg" "$dir/ic_launcher_monochrome.png"
+  # Status bar icon, Android uses only its shape
+  drawable="$res/drawable-${d%%:*}"
+  mkdir -p "$drawable"
+  png "$tmp/alert.svg" "$(awk "BEGIN{print int(24 * $scale)}")" "$tmp/alert.png"
+  magick "$tmp/alert.png" -channel RGB +level-colors white "$drawable/ic_alert.png"
 done
 
 for f in "$ios"/Icon-App-*.png; do

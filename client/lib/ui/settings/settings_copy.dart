@@ -1,4 +1,5 @@
 import 'package:miuchio/domain/account/leave_choice.dart';
+import 'package:miuchio/domain/alerts/alerts.dart';
 
 // Strings for the pages the profile rows open
 class SettingsCopy {
@@ -64,4 +65,51 @@ class SettingsCopy {
       'photos stay in their albums. Previews load again when you open them.';
   static const cancel = 'Cancel';
   static const clearPreviews = 'Clear previews';
+
+  static const alertsTitle = 'Notifications';
+  static const alertsLead = 'Get an alert when something happens in your '
+      'albums while Miuchio is closed.';
+  static const allowAlerts = 'Allow notifications';
+  static const alertsNote = 'Alerts never include names, album titles or '
+      'notes. Apple or Google delivers them and can see when they are sent '
+      'and which type they are.';
+  static const alertsRefused =
+      'Notifications for Miuchio are off in your phone’s settings.';
+  static const openSettings = 'Open settings';
+  static const alertsUnavailable = 'Push notifications are unavailable on '
+      'this device. Open Miuchio to see new activity.';
+  static const alertMeAbout = 'Alert me about';
+  static const alertSound = 'When do they make a sound?';
+  static const alertSoundBody = 'The first alert of each type makes a sound. '
+      'While it’s still showing, new ones of that type update it silently. '
+      'Opening Miuchio clears them all.';
+
+  static ({String title, String when, String example}) alert(AlertType type) =>
+      switch (type) {
+        AlertType.interactions => (
+            title: 'Hearts and notes',
+            when: 'On photos you added',
+            example: 'New activity on your photo',
+          ),
+        AlertType.photos => (
+            title: 'New photos',
+            when: 'In albums you’re in',
+            example: 'New photos in an album',
+          ),
+        AlertType.albums => (
+            title: 'Added to an album',
+            when: 'Or made the owner of one',
+            example: 'You were added to an album',
+          ),
+        AlertType.requests => (
+            title: 'Photo removal requests',
+            when: 'In albums you own',
+            example: 'Someone asked you to remove a photo',
+          ),
+        AlertType.members => (
+            title: 'People joining or leaving',
+            when: 'And when you’re removed',
+            example: 'Someone joined or left an album',
+          ),
+      };
 }

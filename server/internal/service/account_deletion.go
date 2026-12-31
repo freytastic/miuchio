@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/freytastic/miuchio/internal/apierr"
+	"github.com/freytastic/miuchio/internal/push"
 	"github.com/freytastic/miuchio/internal/repository"
 	"github.com/freytastic/miuchio/internal/ws"
 	"github.com/google/uuid"
@@ -38,6 +39,7 @@ type AccountDeletionService struct {
 	store    AccountDeletionStore
 	cleaner  ObjectCleaner
 	notifier Notifier
+	alerts   push.Alerter
 	wake     chan struct{}
 }
 
@@ -50,6 +52,8 @@ func NewAccountDeletionService(store AccountDeletionStore, cleaner ObjectCleaner
 		wake:     make(chan struct{}, 1),
 	}
 }
+
+func (s *AccountDeletionService) SetAlerts(a push.Alerter) { s.alerts = a }
 
 type DeletionAlbum struct {
 	AlbumID           uuid.UUID
@@ -203,6 +207,9 @@ func (s *AccountDeletionService) process(ctx context.Context, userID uuid.UUID) 
 func (s *AccountDeletionService) afterRemoval(ctx context.Context, r repository.MembershipRemoval) {
 	if s.cleaner != nil {
 		s.cleaner.CleanupObjectKeys(ctx, r.Keys)
+	}
+	if s.alerts != nil && r.Outcome == repository.OutcomeLeave {
+		s.alerts.Alert(push.Event{Kind: push.MembersChanged, AlbumID: r.AlbumID, Except: r.MemberToken})
 	}
 	if s.notifier == nil || len(r.NotifyUserIDs) == 0 {
 		return

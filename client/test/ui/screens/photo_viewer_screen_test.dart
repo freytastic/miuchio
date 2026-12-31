@@ -44,6 +44,7 @@ void main() {
       {bool owner = false,
       int at = 0,
       List<MediaRecord>? records,
+      Future<DateTime?> Function(MediaRecord)? timeOf,
       Future<bool> Function(MediaRecord)? onDelete}) async {
     await tester.pumpWidget(MaterialApp(
       home: Builder(
@@ -54,6 +55,7 @@ void main() {
           albumTitle: 'Trip',
                 records: records ?? three,
                 initialIndex: at,
+                timeOf: timeOf,
                 cache: _NoCache(),
                 nameOf: (_) => 'Ana',
                 faceOf: (_, size) => SizedBox(width: size, height: size),
@@ -127,6 +129,26 @@ void main() {
     expect(find.text('Trip'), findsOneWidget);
     expect(find.text('JPEG · 1.4 MB'), findsOneWidget);
     expect(find.text(AlbumCopy.privateNote), findsOneWidget);
+  });
+
+  testWidgets('shows the exact time where a photo has one, else the day',
+      (tester) async {
+    await open(tester,
+        timeOf: (r) async =>
+            r.id == 'm1' ? DateTime(2025, 3, 14, 16, 12) : null);
+    expect(find.text('14 March 2025 4:12 pm'), findsOneWidget);
+
+    await tester.fling(pages(), const Offset(0, -300), 1000);
+    await tester.pumpAndSettle();
+    expect(find.text('Friday, 14 March 2025, 4:12 pm'), findsOneWidget);
+    await tester.tapAt(const Offset(200, 20));
+    await tester.pumpAndSettle();
+
+    await tester.fling(pages(), const Offset(-400, 0), 1000);
+    await tester.pumpAndSettle();
+    await tester.fling(pages(), const Offset(0, -300), 1000);
+    await tester.pumpAndSettle();
+    expect(find.text('Saturday, 14 March 2026'), findsOneWidget);
   });
 
   testWidgets('swiping down closes the viewer', (tester) async {

@@ -307,6 +307,7 @@ abstract class Warm {
   static TextStyle get prefsSince => _t(12.5, 400, color: prefsMuted);
   static TextStyle get prefsUnblock =>
       _t(13.5, 540, letterSpacing: -0.18, color: cta);
+  static TextStyle get prefsAlert => _t(15, 560, letterSpacing: -0.2);
   static TextStyle get prefsBadge =>
       _t(17, 580, color: const Color(0xFF764D37));
 

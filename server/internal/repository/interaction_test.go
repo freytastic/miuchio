@@ -36,7 +36,7 @@ func newInteractionEnv(t *testing.T) *interactionEnv {
 	e := &interactionEnv{handoverEnv: newHandoverEnv(t)}
 	ctx := context.Background()
 	reset := func() {
-		_, _ = e.pool.Exec(ctx, `TRUNCATE interactions, interaction_quarantine, interaction_key_checks`)
+		_, _ = e.pool.Exec(ctx, `TRUNCATE interactions, interaction_quarantine, interaction_key_checks, push_registrations`)
 		_, _ = e.pool.Exec(ctx, `DELETE FROM media_object_cleanup`)
 	}
 	reset()

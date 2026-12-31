@@ -23,6 +23,7 @@ type mockAlbumStore struct {
 	listMembersFn  func(ctx context.Context, albumID uuid.UUID) ([]model.MemberWithProfile, error)
 	revokeTxFn     func(ctx context.Context, albumID uuid.UUID, callerToken, targetToken []byte) (string, bool, error)
 	removal        repository.AlbumRemoval
+	handover       repository.HandoverResult
 }
 
 func (m *mockAlbumStore) LookupMember(ctx context.Context, userID, albumID uuid.UUID) ([]byte, string, error) {
@@ -265,8 +266,10 @@ func (m *mockAlbumStore) DepartTx(context.Context, repository.Departure) (reposi
 	return repository.Revocation{}, nil
 }
 func (m *mockAlbumStore) HandoverTx(context.Context, repository.HandoverRequest) (repository.HandoverResult, error) {
-	return repository.HandoverResult{}, nil
+	return m.handover, nil
 }
+func (m *mockAlbumStore) AcceptAlbum(context.Context, uuid.UUID, []byte, int) error { return nil }
+
 func (m *mockAlbumStore) HandoverOutcome(context.Context, uuid.UUID) (uuid.UUID, byte, error) {
 	return uuid.Nil, 0, nil
 }

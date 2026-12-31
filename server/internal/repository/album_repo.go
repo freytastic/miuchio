@@ -100,7 +100,7 @@ func (r *AlbumRepository) CreateWithAdmin(ctx context.Context, nameCT []byte, cr
 	}
 
 	_, err = tx.Exec(ctx,
-		`INSERT INTO album_members (album_id, member_token, role, acked_joins) VALUES ($1, $2, 'admin', 1)`,
+		`INSERT INTO album_members (album_id, member_token, role, acked_joins, accepted_joins) VALUES ($1, $2, 'admin', 1, 1)`,
 		a.ID, token)
 	if err != nil {
 		return nil, nil, err
@@ -133,6 +133,7 @@ func (r *AlbumRepository) ListForUser(ctx context.Context, userID uuid.UUID) ([]
 	rows, err := r.DB.Query(ctx, `
 		SELECT a.id, a.name_ct, a.created_at, a.updated_at, a.media_generation,
 		       a.interaction_generation, am.role, ami.member_token, am.joins,
+		       am.accepted_joins = am.joins,
 		       COALESCE(stats.media_count, 0),
 		       stats.latest_activity_at,
 		       COALESCE(members.active_count, 0),
@@ -170,7 +171,7 @@ func (r *AlbumRepository) ListForUser(ctx context.Context, userID uuid.UUID) ([]
 		var cov coverColumns
 		var interactions int64
 		if err := rows.Scan(&a.ID, &a.NameCT, &a.CreatedAt, &a.UpdatedAt,
-			&a.Summary.MediaGeneration, &interactions, &a.UserRole, &a.MemberToken, &a.Joins,
+			&a.Summary.MediaGeneration, &interactions, &a.UserRole, &a.MemberToken, &a.Joins, &a.Accepted,
 			&a.Summary.MediaCount, &a.Summary.LatestActivityAt,
 			&a.Summary.ActiveMemberCount, &a.Summary.RotationRequired,
 			&cov.id, &cov.setBy, &cov.mediaID, &cov.size, &cov.sha, &cov.keyCT); err != nil {
@@ -510,6 +511,19 @@ func (r *AlbumRepository) UpdateMemberNameCT(ctx context.Context, albumID uuid.U
 		`UPDATE album_members SET name_ct = $1 WHERE album_id = $2 AND member_token = $3`,
 		nameCT, albumID, memberToken,
 	)
+	return err
+}
+
+// AcceptAlbum only counts for the stay the phone names, so being added again
+// has to be accepted again
+func (r *AlbumRepository) AcceptAlbum(ctx context.Context, albumID uuid.UUID, memberToken []byte, generation int) error {
+	tag, err := r.DB.Exec(ctx,
+		`UPDATE album_members SET accepted_joins = joins
+		 WHERE album_id = $1 AND member_token = $2 AND joins = $3 AND revoked_at IS NULL`,
+		albumID, memberToken, generation)
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrMembershipChanged
+	}
 	return err
 }
 

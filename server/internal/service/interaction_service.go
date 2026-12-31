@@ -8,6 +8,7 @@ import (
 
 	"github.com/freytastic/miuchio/internal/apierr"
 	"github.com/freytastic/miuchio/internal/e2ee/authority"
+	"github.com/freytastic/miuchio/internal/push"
 	"github.com/freytastic/miuchio/internal/repository"
 	"github.com/freytastic/miuchio/internal/ws"
 	"github.com/google/uuid"
@@ -56,6 +57,7 @@ type InteractionService struct {
 	notifier Notifier
 	lookup   MemberLookup
 	writable bool
+	alerts   push.Alerter
 }
 
 // writable false refuses new interactions and leaves everything else working
@@ -64,6 +66,8 @@ func NewInteractionService(repo InteractionStore, vault InteractionVault, quota 
 	return &InteractionService{repo: repo, vault: vault, quota: quota, notes: notes,
 		notifier: notifier, lookup: lookup, writable: writable}
 }
+
+func (s *InteractionService) SetAlerts(a push.Alerter) { s.alerts = a }
 
 func (s *InteractionService) Create(ctx context.Context, in repository.NewInteraction) (int64, error) {
 	if in.Format != InteractionFormat {
@@ -93,6 +97,9 @@ func (s *InteractionService) Create(ctx context.Context, in repository.NewIntera
 		return 0, interactionErr(err)
 	}
 	emitInteractionsChanged(s.lookup, s.notifier, in.AlbumID, stored.Generation)
+	if s.alerts != nil && stored.Created {
+		s.alerts.Alert(push.Event{Kind: push.NewInteraction, AlbumID: in.AlbumID, To: stored.Uploader, Except: in.Author})
+	}
 	return stored.Seq, nil
 }
 

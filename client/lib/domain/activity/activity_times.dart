@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:miuchio/crypto/uuid_bytes.dart';
 import 'package:miuchio/domain/interactions/interaction_time.dart';
 import 'package:miuchio/e2ee/album_keys.dart';
+import 'package:miuchio/e2ee/media_record.dart';
 import 'package:miuchio/e2ee/sealed_time.dart';
 
 import 'activity_event.dart';
@@ -25,20 +26,33 @@ class ActivityTimes {
   // Null while the key is missing, and for a time that cannot be true
   Future<ActivityEvent?> open(ActivityEvent e) async {
     final sealed = e.sealedAt;
-    final album = uuidToBytes(e.albumId);
-    final created = _createdAt(e.albumId);
-    if (sealed == null || album == null || created == null) return null;
-    final slot = _slot(e, sealed.of);
-    if (slot == null) return null;
-    final sentAt = await slot.open(_keys, album, sealed.wire);
-    if (sentAt == null) return null;
+    if (sealed == null) return null;
     // A photo's own time is the server's hour, so it says nothing about when
     // this phone first heard of it
-    final seenAt = e is PhotosAdded ? _now() : e.at;
+    final at = await _read(e.albumId, _slot(e, sealed.of), sealed.wire,
+        seenAt: e is PhotosAdded ? _now() : e.at);
+    return at == null ? null : e.timed(at);
+  }
+
+  // Null for the same reasons, and for photos from before sealed times
+  Future<DateTime?> photo(MediaRecord r) async {
+    final id = uuidToBytes(r.id);
+    final wire = r.timeCt;
+    if (id == null || wire == null) return null;
+    return _read(r.albumId, SealedTime.photo(id), wire, seenAt: _now());
+  }
+
+  Future<DateTime?> _read(String albumId, SealedTime? slot, Uint8List wire,
+      {required DateTime seenAt}) async {
+    final album = uuidToBytes(albumId);
+    final created = _createdAt(albumId);
+    if (slot == null || album == null || created == null) return null;
+    final sentAt = await slot.open(_keys, album, wire);
+    if (sentAt == null) return null;
     final time = InteractionTime.of(
         sentAt: sentAt, seenAt: seenAt, albumCreatedAt: created);
     if (time.seen) return null;
-    return e.timed(time.at.isAfter(seenAt) ? seenAt : time.at);
+    return time.at.isAfter(seenAt) ? seenAt : time.at;
   }
 
   static SealedTime? _slot(ActivityEvent e, String of) {

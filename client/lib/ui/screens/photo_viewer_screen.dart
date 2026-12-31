@@ -11,6 +11,7 @@ import 'package:miuchio/ui/album/delete_photos_panel.dart';
 import 'package:miuchio/ui/album/peek_dock.dart' show PhotoAction;
 import 'package:miuchio/ui/album/photo_sheets.dart';
 import 'package:miuchio/ui/album/photo_talk.dart';
+import 'package:miuchio/ui/album/photo_times.dart';
 import 'package:miuchio/ui/album/talk_copy.dart';
 import 'package:miuchio/ui/album/talk_sheet.dart';
 import 'package:miuchio/ui/widgets/encrypted_image.dart';
@@ -65,6 +66,8 @@ class PhotoViewerScreen extends StatefulWidget {
   final PhotoTalk? talk;
   final bool startComments;
   final bool Function(MediaRecord record)? hasLeft;
+  // The exact time a photo was added, null when only the day is known
+  final Future<DateTime?> Function(MediaRecord record)? timeOf;
 
   const PhotoViewerScreen({
     super.key,
@@ -75,6 +78,7 @@ class PhotoViewerScreen extends StatefulWidget {
     this.talk,
     this.startComments = false,
     this.hasLeft,
+    this.timeOf,
     required this.cache,
     required this.nameOf,
     required this.faceOf,
@@ -109,6 +113,7 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen>
     final talk? => TalkThreads(talk.interactions),
     _ => null,
   };
+  late final PhotoTimes _times = PhotoTimes(widget.timeOf);
   TalkSheet? _sheet;
   // How far up the notes are. The photo and the controls move with them, and
   // the page never rebuilds for it
@@ -138,6 +143,7 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen>
   @override
   void initState() {
     super.initState();
+    _near.forEach(_times.load);
     if (widget.startDetails) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _details();
@@ -158,6 +164,7 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen>
   void dispose() {
     _sheet?.drop();
     _threads?.dispose();
+    _times.dispose();
     _settle.dispose();
     _pull.dispose();
     _pages.dispose();
@@ -174,17 +181,22 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen>
     if (!mounted || !_painted.add(r.id)) return;
     setState(() {});
     if (r.id != _current.id) return;
-    _keepThreads();
+    _keepNear();
     if (_openComments) _notes()?.show();
   }
 
   bool _shows(MediaRecord r) =>
       widget.imageBuilder != null || _painted.contains(r.id);
 
-  void _keepThreads() => _threads?.keep([
+  List<MediaRecord> get _near => [
         for (var i = _index - 1; i <= _index + 1; i++)
           if (i >= 0 && i < _records.length) _records[i],
-      ]);
+      ];
+
+  void _keepNear() {
+    _threads?.keep(_near);
+    _near.forEach(_times.load);
+  }
 
   // Null while they are up already or the photo has not shown yet
   TalkSheet? _notes() {
@@ -225,6 +237,7 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen>
       mine: mine,
       album: widget.albumTitle,
       position: AlbumCopy.position(_index + 1, _records.length),
+      times: _times,
       onAsk: ask == null || widget.actionFor(record) != PhotoAction.ask
           ? null
           : () => ask(record),
@@ -303,7 +316,7 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen>
       Navigator.of(context).maybePop();
       return;
     }
-    _keepThreads();
+    _keepNear();
     if (_pages.hasClients) _pages.jumpToPage(_index);
     // A closing viewer leaves the restore to the grid
     if (await gone || !mounted || _records.isEmpty) return;
@@ -324,7 +337,7 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen>
       _records.insert(at, record);
       if (at < _index || (at == _index && !show)) _index++;
     });
-    _keepThreads();
+    _keepNear();
     if (_pages.hasClients) _pages.jumpToPage(_index);
   }
 
@@ -393,7 +406,7 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen>
                       _index = i;
                       _zoomed = false;
                       _openComments = false;
-                      _keepThreads();
+                      _keepNear();
                     }),
                     itemBuilder: (context, i) => _ZoomPage(
                       key: ValueKey(_records[i].id),
@@ -426,7 +439,8 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen>
               top: _TopBar(
                 face: widget.faceOf(record.uploaderToken, 32),
                 name: _nameOf(record) ?? AlbumCopy.unknownMember,
-                day: formatPhotoDay(record.createdAt),
+                record: record,
+                times: _times,
                 position: '${_index + 1} / ${_records.length}',
               ),
               bottom: _BottomBar(
@@ -660,13 +674,15 @@ class _Chrome extends StatelessWidget {
 class _TopBar extends StatelessWidget {
   final Widget face;
   final String name;
-  final String day;
+  final MediaRecord record;
+  final PhotoTimes times;
   final String position;
 
   const _TopBar({
     required this.face,
     required this.name,
-    required this.day,
+    required this.record,
+    required this.times,
     required this.position,
   });
 
@@ -698,10 +714,15 @@ class _TopBar extends StatelessWidget {
                     color: Colors.white,
                   ),
                 ),
-                Text(
-                  day,
-                  style:
-                      const TextStyle(fontSize: 12.5, color: Color(0xB3FFFFFF)),
+                ListenableBuilder(
+                  listenable: times,
+                  builder: (context, _) => Text(
+                    times.line(context, record),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 12.5, color: Color(0xB3FFFFFF)),
+                  ),
                 ),
               ],
             ),

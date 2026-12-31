@@ -154,6 +154,10 @@ func InteractionsPaused(message string) *APIError {
 	return &APIError{Code: "E_INTERACTIONS_PAUSED", HTTPStatus: http.StatusServiceUnavailable, Message: message}
 }
 
+func PushUnavailable(message string) *APIError {
+	return &APIError{Code: "E_PUSH_UNAVAILABLE", HTTPStatus: http.StatusServiceUnavailable, Message: message}
+}
+
 func StorageFull(message string) *APIError {
 	return &APIError{Code: "E_STORAGE_FULL", HTTPStatus: http.StatusConflict, Message: message}
 }

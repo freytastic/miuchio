@@ -80,6 +80,8 @@ type StoredInteraction struct {
 	Created bool
 	// Zero when nothing changed
 	Generation int64
+	// Whose photo it is on, set when created
+	Uploader []byte
 }
 
 // Create stores one interaction. admit runs last, so a refused or replayed
@@ -102,7 +104,8 @@ func (r *InteractionRepository) Create(ctx context.Context, in NewInteraction, a
 		if deleting {
 			return ErrAccountDeleting
 		}
-		if err := matchUpload(ctx, tx, in); err != nil {
+		uploader, err := matchUpload(ctx, tx, in)
+		if err != nil {
 			return err
 		}
 		seq, found, err := r.replayed(ctx, tx, in)
@@ -148,7 +151,7 @@ func (r *InteractionRepository) Create(ctx context.Context, in NewInteraction, a
 		); err != nil {
 			return err
 		}
-		out = StoredInteraction{Seq: row.CreatedSeq, Created: true, Generation: row.CreatedSeq}
+		out = StoredInteraction{Seq: row.CreatedSeq, Created: true, Generation: row.CreatedSeq, Uploader: uploader}
 		_, err = tx.Exec(ctx,
 			`UPDATE albums SET interaction_generation = $2 WHERE id = $1`, in.AlbumID, row.CreatedSeq)
 		return err
@@ -541,23 +544,23 @@ func (r *InteractionRepository) open(ctx context.Context, tx pgx.Tx, albumID, id
 	return row, meta, nil
 }
 
-func matchUpload(ctx context.Context, tx pgx.Tx, in NewInteraction) error {
+func matchUpload(ctx context.Context, tx pgx.Tx, in NewInteraction) ([]byte, error) {
 	var upload uuid.UUID
-	var blob, thumb []byte
+	var blob, thumb, uploader []byte
 	err := tx.QueryRow(ctx,
-		`SELECT reservation_id, blob_sha256, thumb_sha256 FROM media
+		`SELECT reservation_id, blob_sha256, thumb_sha256, uploader_token FROM media
 		 WHERE id = $1 AND album_id = $2 AND confirmed = TRUE`, in.MediaID, in.AlbumID,
-	).Scan(&upload, &blob, &thumb)
+	).Scan(&upload, &blob, &thumb, &uploader)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrMediaNotFound
+		return nil, ErrMediaNotFound
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if upload != in.UploadID || !bytes.Equal(blob, in.BlobSHA256) || !bytes.Equal(thumb, in.ThumbSHA256) {
-		return ErrMediaChanged
+		return nil, ErrMediaChanged
 	}
-	return nil
+	return uploader, nil
 }
 
 type callerState struct {

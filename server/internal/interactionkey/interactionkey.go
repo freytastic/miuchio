@@ -1,12 +1,14 @@
 // Package interactionkey seals who wrote a heart or comment and on which
 // upload, so a copy of the db alone cannot group them by author or photo
 // Like userlink this protects data at rest, a live server holds the key
+// It also seals the address each phone gets its alerts at
 package interactionkey
 
 import (
 	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
@@ -42,6 +44,7 @@ var Purposes = []Purpose{PurposeMetadata, PurposePush}
 var (
 	infoMetadata = []byte("miuchio.interaction-metadata-v1")
 	infoPush     = []byte("miuchio.push-registration-v1")
+	infoPushTag  = []byte("miuchio.push-address-tag-v1")
 	checkLabel   = []byte("miuchio.key-check-v1")
 	checkValue   = []byte("miuchio interaction key check")
 )
@@ -52,14 +55,18 @@ var (
 )
 
 type Keys struct {
-	aeads map[Purpose]cipher.AEAD
+	aeads   map[Purpose]cipher.AEAD
+	pushTag []byte
 }
 
 func New(master []byte) (*Keys, error) {
 	if len(master) < keyLen {
 		return nil, errors.New("interactionkey: master key must be >= 32 bytes")
 	}
-	k := &Keys{aeads: map[Purpose]cipher.AEAD{}}
+	k := &Keys{aeads: map[Purpose]cipher.AEAD{}, pushTag: make([]byte, keyLen)}
+	if _, err := io.ReadFull(hkdf.New(sha256.New, master, nil, infoPushTag), k.pushTag); err != nil {
+		return nil, fmt.Errorf("interactionkey: derive push tag key: %w", err)
+	}
 	for purpose, info := range map[Purpose][]byte{
 		PurposeMetadata: infoMetadata,
 		PurposePush:     infoPush,
@@ -138,6 +145,48 @@ func (k *Keys) Open(b Binding, sealed []byte) (Metadata, error) {
 	copy(m.MediaID[:], plain[TokenLen+4:])
 	copy(m.UploadID[:], plain[TokenLen+20:])
 	return m, nil
+}
+
+// PushRoute is a registration's clear columns, authenticated so its sealed
+// address cannot be moved to another session
+type PushRoute struct {
+	SessionID  uuid.UUID
+	Platform   string
+	KeyVersion byte
+}
+
+func (r PushRoute) aad() []byte {
+	out := append([]byte{}, infoPush...)
+	out = append(out, r.SessionID[:]...)
+	out = append(out, r.KeyVersion)
+	return append(out, r.Platform...)
+}
+
+func (k *Keys) SealAddress(r PushRoute, address string) ([]byte, error) {
+	if r.KeyVersion != Version {
+		return nil, ErrUnknownVersion
+	}
+	return k.seal(PurposePush, []byte(address), r.aad())
+}
+
+func (k *Keys) OpenAddress(r PushRoute, sealed []byte) (string, error) {
+	if r.KeyVersion != Version {
+		return "", ErrUnknownVersion
+	}
+	plain, err := k.open(PurposePush, sealed, r.aad())
+	if err != nil {
+		return "", ErrDamaged
+	}
+	return string(plain), nil
+}
+
+// AddressTag is the same for the same phone, whichever session registers it
+func (k *Keys) AddressTag(platform, address string) []byte {
+	mac := hmac.New(sha256.New, k.pushTag)
+	mac.Write([]byte(platform))
+	mac.Write([]byte{0})
+	mac.Write([]byte(address))
+	return mac.Sum(nil)
 }
 
 func (k *Keys) SealCheck(p Purpose) ([]byte, error) {

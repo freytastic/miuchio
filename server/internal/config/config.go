@@ -34,6 +34,13 @@ type Config struct {
 	// Refuses new comments and hearts while reading and deleting still work
 	InteractionWrites bool
 
+	// Firebase service account key file or its base64, empty turns off alerts
+	// on Android
+	FCMServiceAccount string
+
+	// Stops sending alerts, phones can still register and sign off
+	PushDelivery bool
+
 	// App store review login, off unless both are set. Both are secrets
 	// bcs together they sign in without email
 	ReviewEmail string
@@ -77,6 +84,8 @@ func Load() *Config {
 		UserLinkKey:       loadKeyOrDevPlaceholder("MIUCHIO_USER_LINK_KEY", "miuchio-dev-userlink-placeholder-do-not-deploy", devMode),
 		InteractionKey:    loadInteractionKey(devMode),
 		InteractionWrites: loadSwitch("INTERACTION_WRITES", devMode),
+		FCMServiceAccount: getEnv("FCM_SERVICE_ACCOUNT", ""),
+		PushDelivery:      loadSwitch("PUSH_DELIVERY", true),
 		ReviewEmail:       reviewEmail,
 		ReviewCode:        reviewCode,
 		S3Endpoint:        getEnv("S3_ENDPOINT", "http://localhost:9000"),

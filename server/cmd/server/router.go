@@ -32,6 +32,7 @@ type routes struct {
 	account      *handler.AccountHandler
 	backup       *handler.BackupHandler
 	webDeletion  *handler.WebDeletionHandler
+	push         *handler.PushHandler
 	safety       *handler.SafetyHandler
 	interaction  *handler.InteractionHandler
 	ws           *handler.WSHandler
@@ -101,6 +102,14 @@ func newRouter(cfg *config.Config, h routes) *mux.Router {
 	).Methods(http.MethodPut)
 	authed.HandleFunc("/users/me/backup", h.backup.Delete).Methods(http.MethodDelete)
 	authed.HandleFunc("/users/me/backup/restored", h.backup.Restored).Methods(http.MethodPost)
+	authed.Handle(
+		"/users/me/push-registration",
+		h.limits.StrictMiddleware(accountKeys.For("push-registrations"), handler.MaxPushRegistrations, handler.PushRegistrationsWindow)(
+			http.HandlerFunc(h.push.Register),
+		),
+	).Methods(http.MethodPut)
+	// Never limited, so turning alerts off always works
+	authed.HandleFunc("/users/me/push-registration", h.push.Unregister).Methods(http.MethodDelete)
 	authed.HandleFunc("/users/me/keys", h.prekey.UpsertIdentity).Methods(http.MethodPut)
 	// Does not consume an OPK
 	authed.HandleFunc("/users/me/keys", h.prekey.GetOwnKeys).Methods(http.MethodGet)
@@ -144,6 +153,7 @@ func newRouter(cfg *config.Config, h routes) *mux.Router {
 	scoped.HandleFunc("/handover", h.album.Handover).Methods(http.MethodPost)
 	// Onboarding stays on the E2EE invite path so membership includes MK delivery
 	scoped.HandleFunc("/members/me/profile-ct", h.album.UpdateMyProfileCT).Methods(http.MethodPut)
+	scoped.HandleFunc("/members/me/accepted", h.album.AcceptAlbum).Methods(http.MethodPut)
 	scoped.HandleFunc("/members/me/avatar/upload-url", h.avatar.RequestUploadURL).Methods(http.MethodPost)
 	scoped.HandleFunc("/members/me/avatar/confirm", h.avatar.Confirm).Methods(http.MethodPost)
 	scoped.HandleFunc("/members/me/avatar", h.avatar.Remove).Methods(http.MethodDelete)

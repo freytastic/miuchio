@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="alert_channel">Album activity</string>
+    <string name="alert_interaction">New activity on your photo</string>
+    <string name="alert_photo">New photos in an album</string>
+    <string name="alert_added">You were added to an album</string>
+    <string name="alert_owner">You now own an album</string>
+    <string name="alert_request">Someone asked you to remove a photo</string>
+    <string name="alert_members">Someone joined or left an album</string>
+    <string name="alert_removed">You were removed from an album</string>
+</resources>
