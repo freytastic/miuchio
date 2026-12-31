@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -15,6 +16,7 @@ import 'package:miuchio/data/storage/media_catalog.dart';
 import 'package:miuchio/data/storage/own_avatar_store.dart';
 import 'package:miuchio/data/storage/picked_file.dart';
 import 'package:miuchio/domain/account/account_deletion.dart';
+import 'package:miuchio/domain/alerts/alerts.dart';
 import 'package:miuchio/domain/avatar/avatar_publisher.dart';
 import 'package:miuchio/domain/backup/backup_writer.dart';
 import 'package:miuchio/e2ee/avatar_image.dart';
@@ -29,6 +31,7 @@ import 'package:miuchio/ui/album/album_panels.dart';
 import 'package:miuchio/ui/album/safety_copy.dart';
 import 'package:miuchio/ui/backup/backup_copy.dart';
 import 'package:miuchio/ui/backup/backup_page.dart';
+import 'package:miuchio/ui/settings/alerts_page.dart';
 import 'package:miuchio/ui/settings/settings_copy.dart';
 import 'package:miuchio/ui/settings/blocked_page.dart';
 import 'package:miuchio/ui/settings/delete_account_screen.dart';
@@ -38,6 +41,7 @@ import 'package:miuchio/ui/settings/leaving_page.dart';
 import 'package:miuchio/ui/settings/storage_page.dart';
 import 'package:miuchio/ui/settings/storage_tally.dart';
 import 'package:miuchio/ui/theme/warm_tokens.dart';
+import 'package:miuchio/ui/widgets/bell_glyph.dart';
 import 'package:miuchio/ui/widgets/external_link.dart';
 import 'package:miuchio/ui/widgets/grouped_list.dart';
 import 'package:miuchio/ui/widgets/miuchio_mark.dart';
@@ -223,6 +227,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   BackupWriter? get _backup => context.read<BackupWriter?>();
 
+  Alerts? get _alerts => context.read<Alerts?>();
+
   Future<void> _open(Widget page) =>
       Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
 
@@ -311,6 +317,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           value: SettingsCopy.leavingRow(state.leaveChoice),
                           onTap: () => _open(const LeavingPage()),
                         ),
+                        // The iPhone side is not built yet
+                        if (defaultTargetPlatform == TargetPlatform.android)
+                          StreamBuilder<AlertsState>(
+                            stream: _alerts?.changes,
+                            initialData: _alerts?.state,
+                            builder: (_, snap) => SettingsRow(
+                              lead: const BellGlyph(
+                                  size: 20, color: Warm.inkSoft),
+                              title: SettingsCopy.alertsTitle,
+                              value: snap.data?.on ?? false ? 'On' : 'Off',
+                              onTap: () => _open(const AlertsPage()),
+                            ),
+                          ),
                         StreamBuilder<BackupStatus>(
                           stream: _backup?.statuses,
                           initialData: _backup?.status,

@@ -34,6 +34,9 @@ class AlbumModel {
   final int? interactionGeneration;
   // The newest photo when the roster was read, live events move only the count
   final int rosterGeneration;
+  // Whether the server knows this stay was accepted. Null from disk or an
+  // older server
+  final bool? accepted;
 
   AlbumModel({
     required this.id,
@@ -56,6 +59,7 @@ class AlbumModel {
     this.cover,
     this.interactionGeneration,
     this.rosterGeneration = 0,
+    this.accepted,
   });
 
   // Only a complete roster read after they acted can show that someone left
@@ -100,6 +104,7 @@ class AlbumModel {
         cover: cover,
         interactionGeneration: interactionGeneration,
         rosterGeneration: rosterGeneration,
+        accepted: accepted,
       );
 
   factory AlbumModel.fromJson(Map<String, dynamic> json) {
@@ -137,6 +142,7 @@ class AlbumModel {
           ((json['roster_generation'] ?? json['media_generation']) as num?)
                   ?.toInt() ??
               0,
+      accepted: json['accepted'] as bool?,
     );
   }
 

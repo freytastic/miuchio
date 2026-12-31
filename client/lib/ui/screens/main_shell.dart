@@ -13,10 +13,18 @@ import 'package:miuchio/ui/screens/notifications_screen.dart';
 import 'package:miuchio/ui/shelf/profile_screen.dart';
 import 'package:miuchio/ui/shelf/shelf_screen.dart';
 import 'package:miuchio/ui/theme/warm_tokens.dart';
+import 'package:miuchio/ui/widgets/alert_taps.dart';
 import 'package:miuchio/ui/widgets/peek_route.dart';
 
-class MainShell extends StatelessWidget {
+class MainShell extends StatefulWidget {
   const MainShell({super.key});
+
+  @override
+  State<MainShell> createState() => _MainShellState();
+}
+
+class _MainShellState extends State<MainShell> {
+  bool _inActivity = false;
 
   // The glass sheet rises over the shelf, which stays visible behind it
   // Every other screen opens as a MaterialPageRoute for the platform's back
@@ -51,10 +59,13 @@ class MainShell extends StatelessWidget {
 
   // Activity rows reuse the shelf's album navigation
   Future<void> _openActivity(BuildContext context) async {
+    if (_inActivity) return;
+    _inActivity = true;
     final appState = context.read<AppState>();
     final chosen = await Navigator.of(context)
         .push(MaterialPageRoute<Object>(
             builder: (_) => const NotificationsScreen()));
+    _inActivity = false;
     if (chosen == null || !context.mounted) return;
     final photo = chosen is PhotoLink ? chosen : null;
     final albumId = photo?.albumId ?? chosen;
@@ -64,15 +75,18 @@ class MainShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ShelfScreen(
-      onOpenProfile: () => Navigator.of(context).push(MaterialPageRoute<void>(
-          builder: (_) =>
-              ProfileScreen(onSafetyNumbers: () => openEveryone(context)))),
-      onOpenAlbum: (album) => _openAlbum(context, album),
-      onCreateAlbum: () => _create(context),
-      onAddTo: (album) => _openAlbum(context, album, add: true),
-      onOpenActivity: () => _openActivity(context),
-      onOpenPeople: (album) => openAlbumPeople(context, album),
+    return AlertTaps(
+      onTap: () => _openActivity(context),
+      child: ShelfScreen(
+        onOpenProfile: () => Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) =>
+                ProfileScreen(onSafetyNumbers: () => openEveryone(context)))),
+        onOpenAlbum: (album) => _openAlbum(context, album),
+        onCreateAlbum: () => _create(context),
+        onAddTo: (album) => _openAlbum(context, album, add: true),
+        onOpenActivity: () => _openActivity(context),
+        onOpenPeople: (album) => openAlbumPeople(context, album),
+      ),
     );
   }
 }
