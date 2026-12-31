@@ -7,12 +7,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 	"time"
 
 	"github.com/freytastic/miuchio/internal/apierr"
 	"github.com/freytastic/miuchio/internal/e2ee/authority"
 	"github.com/freytastic/miuchio/internal/middleware"
+	"github.com/freytastic/miuchio/internal/push"
 	"github.com/freytastic/miuchio/internal/ws"
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
@@ -152,6 +154,33 @@ func TestHandler_DeliverExistingUser_HappyPathAndFanout(t *testing.T) {
 	}
 	if !sawJoined || !sawMemberAdded {
 		t.Fatalf("fanout incomplete: joined=%v member_added=%v", sawJoined, sawMemberAdded)
+	}
+}
+
+type alertLog []push.Event
+
+func (l *alertLog) Alert(e push.Event) { *l = append(*l, e) }
+
+func TestHandler_DeliverExistingUser_Alerts(t *testing.T) {
+	album, token := uuid.New(), bytes.Repeat([]byte{7}, 32)
+	svc := &stubService{token: token, uid: uuid.New()}
+	var alerts alertLog
+	h := NewHandler(svc, stubDir{}, nil)
+	h.SetAlerts(&alerts)
+	deliver := func() {
+		inviteRouter(h).ServeHTTP(httptest.NewRecorder(), memberReq(album, deliverBody("k7f2-9qxm", 1), "admin"))
+	}
+	deliver()
+	want := alertLog{
+		{Kind: push.AddedToAlbum, AlbumID: album, To: token},
+		{Kind: push.MembersChanged, AlbumID: album, Except: make([]byte, 32)},
+	}
+	if !reflect.DeepEqual(alerts, want) {
+		t.Fatalf("alerts %+v, want %+v", alerts, want)
+	}
+	svc.err = apierr.Conflict("already a member")
+	if deliver(); len(alerts) != len(want) {
+		t.Fatal("a refused invite alerted someone")
 	}
 }
 

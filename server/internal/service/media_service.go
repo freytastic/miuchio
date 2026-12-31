@@ -13,6 +13,7 @@ import (
 
 	"github.com/freytastic/miuchio/internal/apierr"
 	"github.com/freytastic/miuchio/internal/model"
+	"github.com/freytastic/miuchio/internal/push"
 	"github.com/freytastic/miuchio/internal/repository"
 	"github.com/freytastic/miuchio/internal/ws"
 	"github.com/google/uuid"
@@ -74,6 +75,7 @@ type MediaService struct {
 	notifier Notifier
 	lookup   MemberLookup
 	users    AlbumMemberResolver
+	alerts   push.Alerter
 	// Runs queued object deletes off the request, tests run them inline
 	spawn func(func())
 }
@@ -332,6 +334,10 @@ func (s *MediaService) ConfirmUpload(ctx context.Context, albumID, mediaID, uplo
 		return 0, apierr.Internal("failed to mark confirmed").WithCause(err)
 	}
 
+	if s.alerts != nil {
+		s.alerts.Alert(push.Event{Kind: push.NewPhoto, AlbumID: albumID, Except: uploaderToken})
+	}
+
 	// Exclude the uploader because its local success path already seeds the cache
 	if s.notifier != nil && s.lookup != nil {
 		go func() {
@@ -438,6 +444,8 @@ func (s *MediaService) ListMedia(ctx context.Context, albumID uuid.UUID) ([]mode
 // Lets a removal request reach the owner's phone
 func (s *MediaService) SetTokenUsers(users AlbumMemberResolver) { s.users = users }
 
+func (s *MediaService) SetAlerts(a push.Alerter) { s.alerts = a }
+
 // DeleteMedia removes the row and queues its objects in one transaction, then
 // deletes the objects best effort. A failed delete stays queued for the sweep
 func (s *MediaService) DeleteMedia(ctx context.Context, albumID, mediaID uuid.UUID, callerToken []byte, upload uuid.UUID) error {
@@ -478,6 +486,9 @@ func (s *MediaService) RequestRemoval(ctx context.Context, albumID, mediaID uuid
 	}
 	if inserted {
 		s.emitToMember(albumID, ownerToken, ws.EventAlbumUpdated, map[string]any{"album_id": albumID.String()})
+		if s.alerts != nil {
+			s.alerts.Alert(push.Event{Kind: push.RemovalRequested, AlbumID: albumID, To: ownerToken, Except: requesterToken})
+		}
 	}
 	return nil
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/freytastic/miuchio/internal/apierr"
 	"github.com/freytastic/miuchio/internal/e2ee/authority"
 	"github.com/freytastic/miuchio/internal/middleware"
+	"github.com/freytastic/miuchio/internal/push"
 	"github.com/freytastic/miuchio/internal/ws"
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
@@ -35,11 +36,14 @@ type Handler struct {
 	svc      inviteService
 	dir      directory
 	notifier Notifier
+	alerts   push.Alerter
 }
 
 func NewHandler(svc inviteService, dir directory, notifier Notifier) *Handler {
 	return &Handler{svc: svc, dir: dir, notifier: notifier}
 }
+
+func (h *Handler) SetAlerts(a push.Alerter) { h.alerts = a }
 
 type envelopeItem struct {
 	Epoch     int    `json:"epoch"`
@@ -146,6 +150,10 @@ func (h *Handler) DeliverExistingUser(w http.ResponseWriter, r *http.Request) {
 
 	if h.notifier != nil {
 		go h.fanout(albumID, maxEpoch, targetUserID)
+	}
+	if h.alerts != nil {
+		h.alerts.Alert(push.Event{Kind: push.AddedToAlbum, AlbumID: albumID, To: token})
+		h.alerts.Alert(push.Event{Kind: push.MembersChanged, AlbumID: albumID, Except: callerToken})
 	}
 
 	w.Header().Set("Content-Type", "application/json")

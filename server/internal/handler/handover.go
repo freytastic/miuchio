@@ -11,6 +11,7 @@ import (
 	"github.com/freytastic/miuchio/internal/apierr"
 	"github.com/freytastic/miuchio/internal/e2ee/authority"
 	"github.com/freytastic/miuchio/internal/middleware"
+	"github.com/freytastic/miuchio/internal/push"
 	"github.com/freytastic/miuchio/internal/repository"
 	"github.com/freytastic/miuchio/internal/ws"
 	"github.com/google/uuid"
@@ -108,6 +109,12 @@ func (h *AlbumHandler) Handover(w http.ResponseWriter, r *http.Request) {
 
 	if res.Committed {
 		h.notifyAdminChanged(r.Context(), albumID, res)
+		if h.alerts != nil {
+			h.alerts.Alert(push.Event{Kind: push.BecameOwner, AlbumID: albumID, To: res.NewToken})
+			if res.Mode == authority.ModeLeave {
+				h.alerts.Alert(push.Event{Kind: push.MembersChanged, AlbumID: albumID, Except: res.NewToken})
+			}
+		}
 	}
 	writeHandover(w, albumID, res.Mode)
 }
